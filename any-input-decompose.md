@@ -1,6 +1,6 @@
 # any-input-decompose: Mitosis takes any input fanout takes (asks, specs, items)
 Status: parked
-Updated: 2026-11-08T01:01:13.471Z
+Updated: 2026-11-09T00:59:24.014Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -17,7 +17,7 @@ Not started.
 
 ## Next step
 
-After the fanout-parity pull request merges, sync main, rerun lock_feasibility on docs/specs/any-input-decompose.record.json and start its run.
+Pull request 46 of the mitosis repository holds the whole build and its review fixes, and CI on it decides whether it is green. After it merges, run the go or no-go eval against the reference planner, then write spec 2 for the pipeline and spec 3 for interphase.
 
 ## Decisions in force
 
