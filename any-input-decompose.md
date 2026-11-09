@@ -1,7 +1,7 @@
 # any-input-decompose: Mitosis takes any input fanout takes (asks, specs, items)
 Status: parked
-Updated: 2026-11-09T00:59:24.014Z
-Next ids: c2 D2 R1 S1
+Updated: 2026-11-09T01:08:52.555Z
+Next ids: c2 D2 R2 S1
 
 ## Goal
 
@@ -9,7 +9,7 @@ Mitosis plans an asks file, a spec of any kind or an items file as fanout does, 
 
 ## Done when
 
-- [ ] c1 The any-input-decompose MSP pull request is open with review green or its blockers listed
+- [x] c1 The any-input-decompose MSP pull request is open with review green or its blockers listed evidence: pull request 46 merged with all confirmed review findings fixed; main CI at 6790f89 passed
 
 ## Where things stand
 
@@ -17,13 +17,15 @@ Not started.
 
 ## Next step
 
-Pull request 46 of the mitosis repository holds the whole build and its review fixes, and CI on it decides whether it is green. After it merges, run the go or no-go eval against the reference planner, then write spec 2 for the pipeline and spec 3 for interphase.
+Decide the lock rule for tests that describe unchanged behaviour, then build the inputs, oracles and harness of the preregistered go/no-go eval and run it. Spec 2 for the pipeline and spec 3 for interphase wait for the eval.
 
 ## Decisions in force
 
 - D1 hand-off: build any-input-decompose unattended after fanout-parity merges: Hand off any-input-decompose once fanout-parity merges, from the merged main.
 
 ## Open risks
+
+- R1 The lock stage refuses any named test that passes before the build (run.py PASSES_WITHOUT_BUILD), so a spec with tests of unchanged behaviour blocks every Lane of its MSP, as the denied-terms run did.
 
 ## Settled, do not reopen
 
