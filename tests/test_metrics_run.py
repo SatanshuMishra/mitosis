@@ -658,16 +658,17 @@ class Summary(unittest.TestCase):
         self.assertEqual(copied["lane_states"]["ok"], 1)
 
     def test_crash_still_writes_summary(self):
+        import mitosis
         import run
 
         with isolated() as (home, store), scratch() as (root, elsewhere):
             with unittest.mock.patch.object(run, "execute", side_effect=RuntimeError("boom")):
-                with self.assertRaises(RuntimeError):
-                    build(root, elsewhere, [briefed("alpha")], worker(elsewhere), "--no-push")
+                code, out, err = build(root, elsewhere, [briefed("alpha")], worker(elsewhere), "--no-push")
             ended = only(named(events_of(store), "run.end"))
             summary = summary_of(store)
-        self.assertIsNone(ended["exit"])
-        self.assertIsNone(summary["exit"])
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual((ended["exit"], ended["meaning"]), (1, mitosis.UNEXPECTED_MEANING))
+        self.assertEqual((summary["exit"], summary["meaning"]), (1, mitosis.UNEXPECTED_MEANING))
 
     def test_refused_run_records_its_exit(self):
         import mitosis
@@ -705,14 +706,18 @@ class Summary(unittest.TestCase):
         self.assertEqual(set(second["lane_states"].values()), {0})
 
     def test_resume_does_not_count_a_lane_left_held(self):
+        import mitosis
         import run
 
         config = {"all": {"transcript": {"model": "claude-sonnet-5-5", "output": 1000000}}}
         with isolated() as (home, store), scratch() as (root, elsewhere):
             template = worker(elsewhere, config, "{session_id}")
             with unittest.mock.patch.object(run, "_landed", side_effect=RuntimeError("killed before landing")):
-                with self.assertRaises(RuntimeError):
-                    build(root, elsewhere, [briefed("alpha")], template, "--no-push")
+                code, out, err = build(root, elsewhere, [briefed("alpha")], template, "--no-push")
+            self.assertEqual(code, 1, out + err)
+            crashed = only(named(events_of(store), "run.end"))
+            self.assertEqual((crashed["exit"], crashed["meaning"]), (1, mitosis.UNEXPECTED_MEANING))
+            self.assertEqual((summary_of(store)["exit"], summary_of(store)["meaning"]), (1, mitosis.UNEXPECTED_MEANING))
             state = read_json(os.path.join(elsewhere, "run", "state.json"))
             self.assertEqual({lane: entry["state"] for lane, entry in state["lanes"].items()}, {"0": "held"})
             code, out, err = build(root, elsewhere, [briefed("alpha")], template, "--resume", "--no-push")

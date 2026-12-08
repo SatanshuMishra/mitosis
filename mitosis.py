@@ -9,6 +9,8 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
+import traceback
 from datetime import datetime
 
 import asks
@@ -180,6 +182,10 @@ PROVEN_HEAD = re.compile(r"^(.+)=([0-9a-f]{7,40})$")
 REPAIRABLE = re.compile(r"^(?!/)(?!(.*/)?\.\.(/|$)).+$")
 
 RELOCK_UNUSABLE = "the relock could not use its flags or the run dir, and changed nothing"
+
+UNEXPECTED_MEANING = "an unexpected error stopped mitosis before it finished"
+
+EXIT_UNEXPECTED = 1
 
 RELOCK_UNJUDGED = "the relock stopped before it judged the repair: %s: %s"
 
@@ -551,13 +557,44 @@ class UnknownProvenHead(Exception):
     pass
 
 
+def result_without_summary(code, meaning, reason):
+    return {
+        "version": core.__version__,
+        "plan_id": None,
+        "exit": code,
+        "meaning": meaning,
+        "lanes": [],
+        "msps": [],
+        "coupling": {"parallel": []},
+        "referee": None,
+        "findings": [],
+        "sandbox": isolation.SANDBOX_OFF,
+        "attention": [reason],
+    }
+
+
+def ended_without_summary(code, meaning, reason, told=None):
+    _print(("mitosis: %s" % reason, "exit %d: %s" % (code, meaning)) if told is None else told, sys.stderr)
+    _print((json.dumps(result_without_summary(code, meaning, reason), separators=(",", ":")),))
+    return code
+
+
+class ResultParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        ended_without_summary(
+            EXIT_USAGE, EXIT_MEANING[EXIT_USAGE], message, ("%s: error: %s" % (self.prog, message),)
+        )
+        self.exit(EXIT_USAGE)
+
+
 def flag_names():
     anchor = core.FLAG_NAMES.index("--decompose-command") + 1
     return core.FLAG_NAMES[:anchor] + STAGE_FLAG_NAMES + core.FLAG_NAMES[anchor:]
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(
+    parser = ResultParser(
         prog="mitosis",
         add_help=False,
         description="Split a document or an items file into MSPs, build each on its own "
@@ -2318,14 +2355,9 @@ def _summarised(plan, state, run_dir, code, referee=None, troubles=()):
     try:
         handoff.require(RESULT_SCHEMA, built, "the result line", "mitosis")
     except handoff.HandoffError as error:
-        _print(_handoff_lines(error), sys.stderr)
-        return EXIT_HANDOFF
+        return ended_without_summary(EXIT_HANDOFF, EXIT_MEANING[EXIT_HANDOFF], str(error))
     _print((json.dumps(built, separators=(",", ":")),))
     return code
-
-
-def _handoff_lines(error):
-    return ("mitosis: %s" % error, "exit %d: %s" % (EXIT_HANDOFF, EXIT_MEANING[EXIT_HANDOFF]))
 
 
 def referee_record(args, plan, repo, base, locked=None):
@@ -2483,28 +2515,58 @@ def run_pipeline(args):
     check_pull_request_flags(args)
     charter = check_charter(args.charter)
     graph = load_graph(args.graph)
-    if not args.no_run_dir:
-        return recorded_pipeline(args, cwd, repo, root, models, charter, graph, input_run_dir(args, root))
-    private = private_run_dir()
-    _removed_when_terminated(private)
+    private = private_run_dir() if args.no_run_dir else None
+    run_dir = input_run_dir(args, root) if private is None else private
+    recorders = []
+    previous = installed_stop_handler(stop_handler(recorders, private))
     try:
-        return recorded_pipeline(args, cwd, repo, root, models, charter, graph, private)
+        return recorded_pipeline(args, cwd, repo, root, models, charter, graph, run_dir, recorders.append)
     finally:
-        removed_private_run_dir(private)
+        if private is not None:
+            removed_private_run_dir(private)
+        restored_handlers(previous)
 
 
-def _removed_when_terminated(private):
-    def terminated(number, frame):
-        removed_private_run_dir(private)
-        signal.signal(number, signal.SIG_DFL)
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def stop_handler(recorders, private):
+    def stopped(number, frame):
+        for stop in STOP_SIGNALS:
+            signal.signal(stop, signal.SIG_DFL)
+        for recorder in tuple(recorders):
+            recorder.interrupted(signal.Signals(number).name)
+        if private is not None:
+            removed_private_run_dir(private)
         os.kill(os.getpid(), number)
 
-    signal.signal(signal.SIGTERM, terminated)
+    return stopped
 
 
-def recorded_pipeline(args, cwd, repo, root, models, charter, graph, run_dir):
+def installed_stop_handler(handler):
+    if threading.current_thread() is not threading.main_thread():
+        return ()
+    previous = tuple(
+        (stop, current)
+        for stop in STOP_SIGNALS
+        for current in (signal.getsignal(stop),)
+        if current != signal.SIG_IGN
+    )
+    for stop, _ in previous:
+        signal.signal(stop, handler)
+    return previous
+
+
+def restored_handlers(previous):
+    for stop, handler in previous:
+        signal.signal(stop, signal.SIG_DFL if handler is None else handler)
+
+
+def recorded_pipeline(args, cwd, repo, root, models, charter, graph, run_dir, on_open=None):
     check_worker_writes(args, run_dir, repo, trees_root_of(args, root))
     recorder = metrics.opened(args, repo, root, run_dir, models, achieved_parallelism)
+    if on_open is not None:
+        on_open(recorder)
     recorded = argparse.Namespace(
         **{**vars(args), "recorder": recorder, "working_directory": cwd}
     )
@@ -2518,6 +2580,9 @@ def recorded_pipeline(args, cwd, repo, root, models, charter, graph, run_dir):
         raise
     except handoff.HandoffError:
         recorder.ended(EXIT_HANDOFF, EXIT_MEANING[EXIT_HANDOFF])
+        raise
+    except Exception:
+        recorder.ended(EXIT_UNEXPECTED, UNEXPECTED_MEANING)
         raise
     except BaseException:
         recorder.ended(None, None)
@@ -2664,12 +2729,11 @@ def relock_run(args):
     try:
         outcome = relocked(args, repo, root, input_run_dir(args, root))
     except (Refusal, *RELOCK_FAILURES) as error:
-        _print(("mitosis: %s" % error, "exit %d: %s" % (EXIT_USAGE, RELOCK_UNUSABLE)), sys.stderr)
-        return EXIT_USAGE
+        return ended_without_summary(EXIT_USAGE, RELOCK_UNUSABLE, str(error))
     except Exception as error:
-        unjudged = RELOCK_UNJUDGED % (type(error).__name__, error)
-        _print(("mitosis: %s" % unjudged, "exit %d: %s" % (EXIT_USAGE, RELOCK_UNUSABLE)), sys.stderr)
-        return EXIT_USAGE
+        return ended_without_summary(
+            EXIT_USAGE, RELOCK_UNUSABLE, RELOCK_UNJUDGED % (type(error).__name__, error)
+        )
     _print((json.dumps({"relocked": list(outcome.paths), "refused": outcome.refused}),))
     return EXIT_SHIPPED if outcome.refused is None else EXIT_RELOCK_REFUSED
 
@@ -2738,14 +2802,19 @@ def main(argv=None):
     try:
         return run_pipeline(args)
     except UnknownProvenHead as unknown:
-        _print(("mitosis: %s" % unknown, "exit %d: %s" % (EXIT_USAGE, EXIT_MEANING[EXIT_USAGE])), sys.stderr)
-        return EXIT_USAGE
+        return ended_without_summary(EXIT_USAGE, EXIT_MEANING[EXIT_USAGE], str(unknown))
     except Refusal as refusal:
-        _print(("mitosis: %s" % refusal, "exit %d: %s" % (EXIT_REFUSED, EXIT_MEANING[EXIT_REFUSED])), sys.stderr)
-        return EXIT_REFUSED
+        return ended_without_summary(EXIT_REFUSED, EXIT_MEANING[EXIT_REFUSED], str(refusal))
     except handoff.HandoffError as error:
-        _print(_handoff_lines(error), sys.stderr)
-        return EXIT_HANDOFF
+        return ended_without_summary(EXIT_HANDOFF, EXIT_MEANING[EXIT_HANDOFF], str(error))
+    except Exception as error:
+        traceback.print_exc(file=sys.stderr)
+        return ended_without_summary(
+            EXIT_UNEXPECTED,
+            UNEXPECTED_MEANING,
+            "%s: %s" % (type(error).__name__, error),
+            ("exit %d: %s" % (EXIT_UNEXPECTED, UNEXPECTED_MEANING),),
+        )
 
 
 if __name__ == "__main__":

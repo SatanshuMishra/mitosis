@@ -474,8 +474,34 @@ BRANCH_IN_USE = "branch %s is in use by another running mitosis"
 _held_branches = {}
 
 
+COMMON_DIR_ARGS = ["rev-parse", "--git-common-dir"]
+
+COMMON_DIR_SUFFIX = ".git"
+
+
+def git_common_dir(path):
+    try:
+        found = git(COMMON_DIR_ARGS, path)
+    except (GitError, OSError):
+        return None
+    return os.path.realpath(os.path.join(path, found))
+
+
+def repository_name(path):
+    common = git_common_dir(path)
+    if common is not None and common.endswith(COMMON_DIR_SUFFIX):
+        return os.path.basename(os.path.dirname(common))
+    try:
+        top = git(["rev-parse", "--show-toplevel"], path) if common is not None else ""
+    except (GitError, OSError):
+        top = ""
+    return os.path.basename(os.path.normpath(top or path))
+
+
 def _branch_hold_path(repo, branch, suffix):
-    common = os.path.realpath(os.path.join(repo, git(["rev-parse", "--git-common-dir"], repo)))
+    common = git_common_dir(repo)
+    if common is None:
+        raise GitError(COMMON_DIR_ARGS, 1, "%s holds no git common directory" % repo)
     return os.path.join(common, BRANCH_HOLDS, hashlib.sha256(branch.encode("utf-8")).hexdigest() + suffix)
 
 
@@ -4045,7 +4071,7 @@ def _ship_stage(plan, msp, tree, base, exception, record, settings, foreign=(), 
 def _gate_outcomes(plan, msp, result, settings):
     run_name = slug(os.path.basename(os.path.normpath(settings["run_dir"])))
     msp_name = msp_slugs(plan["msps"])[msp]
-    repo_name = os.path.basename(os.path.normpath(settings["repo"]))
+    repo_name = repository_name(settings["repo"])
     return [
         outcomes.entry(
             repo_name,
@@ -5210,6 +5236,7 @@ def execute(
     def on_lane(lane, record):
         nonlocal state
         state = write_state(run_dir, {**state, "lanes": {**state["lanes"], str(lane): record}})
+        notify(observer, "lane-settled", {"lane": lane, "record": record})
 
     already = {
         int(index) for index, record in state["lanes"].items() if (record or {}).get("state") == "ok"

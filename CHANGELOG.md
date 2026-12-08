@@ -3,6 +3,50 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.25.0 - 2026-12-08
+
+- Every gate result of an MSP is kept. The summary's `gates` and
+  `gates_reused` count every gate an invocation ran or reused, so an MSP
+  gated inconclusive and then pass counts once in each. Each `msp_runs`
+  entry keeps `gate` as the MSP's last outcome and gains `gates`, every
+  outcome in the order its gates ran, empty when it was never gated. Before,
+  a later gate of one MSP replaced the earlier one.
+- Records made in a linked worktree are filed under the main checkout's
+  name. The metrics store's repository folder, every record's `repo` and
+  the `repo` of every outcome entry appended to the trajectory file name the
+  folder holding the git common directory, or the top-level folder when
+  that directory does not end in .git, the same from the main checkout, any
+  linked worktree and any of their subfolders. The default run directory
+  keeps the name of the folder mitosis ran in, and records already in the
+  store stay where they are.
+- Every exit prints the result line. A flag error, a refusal, an unknown
+  proven head, a hand-off that failed its schema, a relock that could not
+  use its flags or run directory and an unexpected error each end with the
+  JSON result object as stdout's last line, with empty `lanes`, `msps` and
+  `findings` and the specific reason as the only `attention` line, and keep
+  their lines for a person on stderr. An unexpected error no longer escapes
+  as a bare traceback: it prints the traceback, exits 1 with the meaning
+  "an unexpected error stopped mitosis before it finished" and records that
+  exit. --help, --version and a relock's {relocked, refused} reply are
+  unchanged.
+- A stop signal is recorded. On SIGTERM, SIGHUP or SIGINT mitosis writes a
+  `lane.end` for each Lane it dispatched that has none, with the Lane's own
+  settled state or the new state `interrupted` when its Worker was still
+  running, a summary with `partial` true, `stop` signal, the signal's name
+  and unknown spend, and a `run.end` with `stop` signal, then ends by the
+  same signal. A signal the caller ignored stays ignored, and the caller's
+  handlers come back when the run returns. Every exit also ends the Lanes
+  it left open. `run.end` gains `stop` and `signal`, and the summary gains
+  `stop`, `signal` and `partial`, false only when the invocation returned
+  its exit code.
+- An abandoned run is closed by the next invocation. Each invocation holds a
+  lock on a file named after its run id in its run directory. A later
+  invocation of the same repository closes a run with no `run.end` whose
+  lock no process holds: its open Lanes end `interrupted`, its `run.end`
+  and summary say `stop` abandoned, and the summary keeps the figures of one
+  the run already wrote. A run whose lock is held, or which has no lock
+  file, such as one from an earlier version, is left as it is.
+
 ## 0.24.0 - 2026-11-15
 
 - Work no test judged is no longer delivered as clean. A gate that could not

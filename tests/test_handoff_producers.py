@@ -120,6 +120,19 @@ def read_json(path):
         return json.load(handle)
 
 
+def assert_fallback_line(case, out, err, code):
+    mitosis = module("mitosis")
+    lines = json_lines(out)
+    case.assertEqual(len(lines), 1, out[-4000:])
+    case.assertEqual(lines[0], out.splitlines()[-1])
+    result = json.loads(lines[0])
+    case.assertEqual((result["exit"], result["meaning"]), (code, mitosis.EXIT_MEANING[code]))
+    case.assertIsNone(result["plan_id"])
+    case.assertEqual((result["lanes"], result["msps"], result["findings"]), ([], [], []))
+    case.assertEqual(len(result["attention"]), 1)
+    case.assertIn("mitosis: " + result["attention"][0], err)
+
+
 def json_lines(text):
     found = []
     for line in text.splitlines():
@@ -395,7 +408,7 @@ class StateFile(unittest.TestCase):
         self.assertIn(path, resumed.stderr)
         self.assertIn("h9-mitosis-state", resumed.stderr)
         self.assertNotIn("Traceback", resumed.stderr)
-        self.assertEqual(json_lines(resumed.stdout), [])
+        assert_fallback_line(self, resumed.stdout, resumed.stderr, 3)
         with open(path, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "[]")
 
@@ -416,7 +429,7 @@ class StateFile(unittest.TestCase):
         ), unittest.mock.patch.object(handoff, "errors", side_effect=refusing):
             code, out, err = captured(lambda: mitosis.main(self.scratch.flags("--no-push")))
         self.assertEqual(code, 15, "mitosis.main exit code\n" + out[-4000:] + "\n" + err[-4000:])
-        self.assertEqual(json_lines(out), [])
+        assert_fallback_line(self, out, err, 15)
         for part in ("state.json", "mitosis", "h9-mitosis-state", "#/plan_id required"):
             self.assertIn(part, err)
         self.assertNotIn("Traceback", err)
@@ -450,7 +463,7 @@ class ResultLine(unittest.TestCase):
         state = {"msps": {"0": {"state": "shipped", "reason": None, "ship": dict(SHIPPED_RECORD)}}}
         code, out, err = captured(lambda: mitosis._summarised(plan, state, self.run_dir, 0))
         self.assertEqual(code, 15)
-        self.assertEqual(json_lines(out), [])
+        assert_fallback_line(self, out, err, 15)
         for part in ("result line", "mitosis", "h8-mitosis-result", "#/msps/0/pull_request"):
             self.assertIn(part, err)
 
