@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
-Status: parked
-Updated: 2026-12-08T17:40:17.345Z
+Status: done
+Updated: 2026-12-08T17:40:40.266Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
