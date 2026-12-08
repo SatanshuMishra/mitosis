@@ -1,4 +1,5 @@
 import datetime
+import fcntl
 import glob
 import json
 import os
@@ -29,6 +30,24 @@ PARTITION_SEPARATOR = "="
 SPEND_KEYS = ("usd", "tokens", "spend", "prices_date", "unpriced_models", "sessions_missing")
 
 RECONCILE_KEYS = ("undeclared", "unwritten", "crossing", "fatal")
+
+LANE_INTERRUPTED = "interrupted"
+
+RECORDED_LANE_STATES = core.LANE_STATES + (LANE_INTERRUPTED,)
+
+STOP_EXIT = "exit"
+
+STOP_SIGNAL = "signal"
+
+STOP_ABANDONED = "abandoned"
+
+LOCK_SUFFIX = ".metrics.lock"
+
+START_KEYS = ("mode", "input", "concurrency", "run_dir", "tier_models")
+
+PLAN_KEYS = ("plan_id", "steps", "lanes", "msps", "clusters", "lane_width")
+
+LANE_START_KEYS = ("lane", "msp", "tier", "model", "session_id")
 
 
 def plan_clusters(plan):
@@ -201,16 +220,19 @@ def lane_seconds(record):
 
 
 class Run:
-    def __init__(self, identity, parallelism):
+    def __init__(self, identity, parallelism, lock=None):
         self.identity = identity
         self.parallelism = parallelism
+        self.lock = lock
         self.seen = {
             "plan": None,
             "steps": None,
             "calls": (),
             "dispatched": {},
             "settled": {},
-            "gated": {},
+            "lane_ended": frozenset(),
+            "ending": False,
+            "gated": (),
             "reconciled": {},
             "finished": {},
         }
@@ -314,6 +336,7 @@ class Run:
     def observe(self, boundary, record):
         handlers = {
             "lane-dispatched": self.lane_dispatched,
+            "lane-settled": self.lane_settled,
             "dispatch-ended": self.dispatch_ended,
             "gated": self.gated,
             "reconciled": self.reconciled,
@@ -349,29 +372,63 @@ class Run:
             "seconds": lane_seconds(record),
         }
 
+    def counted_lane(self, lane, record):
+        return lane in self.seen["dispatched"] or record.get("started") is None
+
+    def lane_settled(self, record):
+        lane = int(record["lane"])
+        entry = record.get("record") or {}
+        if self.counted_lane(lane, entry):
+            self.remember(settled={**self.seen["settled"], lane: entry})
+
+    def interrupted_lanes(self):
+        return tuple(lane for lane in sorted(self.seen["dispatched"]) if lane not in self.seen["settled"])
+
+    def interrupted_run(self, lane):
+        return {**self.seen["dispatched"][lane], "state": LANE_INTERRUPTED, "seconds": None}
+
     def lane_runs(self):
         return [
             self.lane_end_fields(lane, record)
             for lane, record in sorted(self.seen["settled"].items())
             if record.get("started") is not None
-        ]
+        ] + [self.interrupted_run(lane) for lane in self.interrupted_lanes()]
+
+    def lane_ended(self, lane, fields):
+        self.remember(lane_ended=self.seen["lane_ended"] | {lane})
+        self.append("lane.end", fields)
+
+    def closing_fields(self, lane):
+        record = self.seen["settled"].get(lane)
+        if record is None:
+            return {**self.seen["dispatched"][lane], "state": LANE_INTERRUPTED, "exit": None, "seconds": None}
+        return {
+            **self.seen["dispatched"][lane],
+            "state": record.get("state"),
+            "exit": record.get("exit"),
+            "seconds": lane_seconds(record),
+        }
+
+    def open_lanes_ended(self):
+        for lane in sorted(self.seen["dispatched"]):
+            if lane not in self.seen["lane_ended"]:
+                self.lane_ended(lane, self.closing_fields(lane))
 
     def dispatch_ended(self, record):
+        if self.seen["ending"]:
+            return
         dispatched = self.seen["dispatched"]
         settled = {
             int(lane): entry
             for lane, entry in (record.get("lanes") or {}).items()
-            if int(lane) in dispatched or entry.get("started") is None
+            if self.counted_lane(int(lane), entry)
         }
-        self.remember(settled=settled)
+        self.remember(settled={**self.seen["settled"], **settled})
         for lane, entry in sorted(settled.items()):
-            if lane not in dispatched:
+            if lane not in dispatched or lane in self.seen["lane_ended"]:
                 continue
-            self.append(
-                "lane.end",
-                self.lane_end_fields(lane, entry, exit=entry.get("exit")),
-            )
-        self.write_summary(None, None)
+            self.lane_ended(lane, self.lane_end_fields(lane, entry, exit=entry.get("exit")))
+        self.write_summary(None, None, {"stop": None, "signal": None, "partial": True})
 
     def gated(self, record):
         msp = record["msp"]
@@ -382,7 +439,7 @@ class Run:
             "reused": bool(record.get("reused")),
             "seconds": record.get("seconds"),
         }
-        self.remember(gated={**self.seen["gated"], msp: fields})
+        self.remember(gated=self.seen["gated"] + ({**fields, "msp": msp},))
         self.append("gate", fields)
 
     def reconciled(self, record):
@@ -407,12 +464,16 @@ class Run:
         ]
         return len(run.unique_foreign(entries))
 
+    def outcomes_of(self, msp):
+        return tuple(entry["outcome"] for entry in self.seen["gated"] if entry["msp"] == msp)
+
     def msp_runs(self):
         return [
             {
                 "msp": finished["msp"],
                 "state": finished["state"],
-                "gate": (self.seen["gated"].get(msp) or {}).get("outcome"),
+                "gate": (self.outcomes_of(msp) or (None,))[-1],
+                "gates": list(self.outcomes_of(msp)),
                 "reconcile_clean": None
                 if msp not in self.seen["reconciled"]
                 else not any(self.seen["reconciled"][msp].values()),
@@ -437,23 +498,24 @@ class Run:
             return unknown_spend()
         return {key: found[key] for key in SPEND_KEYS}
 
-    def summary_fields(self, code, meaning, end):
+    def summary_fields(self, code, meaning, end, stop, spent=None):
         identity = self.identity
         plan = self.seen["plan"]
         runs = self.lane_runs()
         settled = self.seen["settled"]
-        gated = tuple(self.seen["gated"].values())
+        gated = self.seen["gated"]
         try:
             listed, spans = children_of(identity["root"], identity["parent"])
         except Exception as error:
             warn_failure("scanning the store for child runs", error)
             listed, spans = [], []
-        spent = self.own_spend(identity["start"], end, spans)
+        spent = self.own_spend(identity["start"], end, spans) if spent is None else spent
         return {
             "mode": identity["mode"],
             "input": identity["input"],
             "exit": code,
             "meaning": meaning,
+            **stop,
             "plan_id": plan["plan_id"] if plan is not None else None,
             "run_dir": identity["run_dir"],
             "steps": plan["steps"] if plan is not None else self.seen["steps"],
@@ -466,9 +528,11 @@ class Run:
             )[0],
             "concurrency": identity["concurrency"],
             "lane_states": counted(
-                tuple(record.get("state") for record in settled.values()), core.LANE_STATES
+                tuple(record.get("state") for record in settled.values())
+                + (LANE_INTERRUPTED,) * len(self.interrupted_lanes()),
+                RECORDED_LANE_STATES,
             ),
-            "lane_seconds": sum(entry["seconds"] for entry in runs),
+            "lane_seconds": sum(entry["seconds"] for entry in runs if entry["seconds"] is not None),
             "wall_seconds": run.seconds_between(identity["start"], end),
             "msp_states": counted(
                 tuple(entry["state"] for entry in self.seen["finished"].values()), core.MSP_STATES
@@ -492,7 +556,7 @@ class Run:
             "spend_scope": "own",
         }
 
-    def write_summary(self, code, meaning):
+    def write_summary(self, code, meaning, stop, spent=None):
         identity = self.identity
         end = run.now()
         warning = metrics_writer.write_summary(
@@ -500,18 +564,43 @@ class Run:
             core.__version__,
             identity["repo"],
             identity["run"],
-            self.summary_fields(code, meaning, end),
+            self.summary_fields(code, meaning, end, stop, spent),
             now=moment(end),
         )
         if warning is not None:
             warn(warning)
 
-    def ended(self, code, meaning):
-        def record():
-            self.append("run.end", {"exit": code, "meaning": meaning})
-            self.write_summary(code, meaning)
+    def began_ending(self):
+        if self.identity is None or self.seen["ending"]:
+            return False
+        self.remember(ending=True)
+        return True
 
-        self.guarded("the run's end", record)
+    def finished(self, code, meaning, stop, spent=None):
+        self.guarded("the open Lanes' ends", self.open_lanes_ended)
+        self.guarded(
+            "the run's summary",
+            lambda: self.write_summary(code, meaning, {**stop, "partial": stop["stop"] != STOP_EXIT}, spent),
+        )
+        self.guarded("the run's end", lambda: self.append("run.end", {"exit": code, "meaning": meaning, **stop}))
+        self.guarded("the run lock", self.released_lock)
+
+    def released_lock(self):
+        if self.lock is not None:
+            released(lock_path(self.identity["run_dir"], self.identity["run"]), self.lock)
+
+    def ended(self, code, meaning):
+        if self.began_ending():
+            self.finished(code, meaning, {"stop": STOP_EXIT, "signal": None})
+
+    def interrupted(self, signal_name):
+        if self.began_ending():
+            self.finished(
+                None,
+                None,
+                {"stop": STOP_SIGNAL, "signal": signal_name},
+                unknown_spend(),
+            )
 
 
 UNRECORDED = Run(None, None)
@@ -532,7 +621,7 @@ def write_catalogue():
 def identity_for(args, repo, cwd, run_dir, models):
     start = run.now()
     root = metrics_writer.store_root(os.environ)
-    repo_name = os.path.basename(os.path.normpath(repo or cwd))
+    repo_name = run.repository_name(repo or cwd)
     run_id = free_run_id(root, repo_name, run_name(run_dir), moment(start))
     return {
         "root": root,
@@ -549,13 +638,172 @@ def identity_for(args, repo, cwd, run_dir, models):
     }
 
 
+def lock_path(run_dir, run_id):
+    return os.path.join(run_dir, run_id + LOCK_SUFFIX)
+
+
+def released(path, handle):
+    try:
+        os.remove(path)
+    finally:
+        handle.close()
+
+
+def held_lock(path, flags):
+    handle = os.fdopen(os.open(path, flags, 0o600), "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def run_lock(identity):
+    try:
+        os.makedirs(identity["run_dir"], exist_ok=True)
+        return held_lock(lock_path(identity["run_dir"], identity["run"]), os.O_WRONLY | os.O_CREAT)
+    except OSError as error:
+        warn_failure("locking the run", error)
+        return None
+
+
+def summary_keys():
+    with open(CATALOGUE_PATH, encoding="utf-8") as handle:
+        return tuple(json.load(handle)["summary"]["fields"])
+
+
+def envelope_free(line):
+    return {key: value for key, value in line.items() if key not in metrics_writer.ENVELOPE}
+
+
+def existing_summary(root, repo, run_id):
+    path = metrics_writer.summary_path(root, PLUGIN, repo, run_id)
+    if not os.path.isfile(path):
+        return None
+    return envelope_free(read_lines(path)[0])
+
+
+def abandoned_summary(root, repo, run_id, lines):
+    stopped = {"exit": None, "meaning": None, "stop": STOP_ABANDONED, "signal": None, "partial": True}
+    kept = existing_summary(root, repo, run_id)
+    if kept is not None:
+        return {**kept, **stopped}
+    start = lines[0]
+    plans = [line for line in lines if line.get("event") == "plan"]
+    plan = plans[-1] if plans else {}
+    return {
+        **dict.fromkeys(summary_keys()),
+        **{key: start.get(key) for key in START_KEYS},
+        **{key: plan.get(key) for key in PLAN_KEYS},
+        **stopped,
+        "spend_complete": False,
+    }
+
+
+def unended_lanes(lines):
+    ended = {line.get("lane") for line in lines if line.get("event") == "lane.end"}
+    return tuple(
+        line for line in lines if line.get("event") == "lane.start" and line.get("lane") not in ended
+    )
+
+
+def has_run_end(lines):
+    return any(line.get("event") == "run.end" for line in lines)
+
+
+def abandoned_close(root, repo, run_id, path):
+    lines = read_lines(path)
+    start = lines[0]
+    environ = {
+        **os.environ,
+        metrics_writer.PARENT_VARIABLE: start.get("parent") or "",
+        metrics_writer.SESSION_VARIABLE: start.get("session") or "",
+    }
+    now = datetime.datetime.strptime(lines[-1]["ts"], metrics_writer.TIMESTAMP_FORMAT)
+    warnings = tuple(
+        metrics_writer.append_event(
+            PLUGIN,
+            core.__version__,
+            repo,
+            run_id,
+            "lane.end",
+            {
+                **{key: line.get(key) for key in LANE_START_KEYS},
+                "state": LANE_INTERRUPTED,
+                "exit": None,
+                "seconds": None,
+            },
+            environ=environ,
+            now=now,
+        )
+        for line in unended_lanes(lines)
+    ) + (
+        metrics_writer.write_summary(
+            PLUGIN, core.__version__, repo, run_id, abandoned_summary(root, repo, run_id, lines), environ=environ, now=now
+        ),
+        metrics_writer.append_event(
+            PLUGIN,
+            core.__version__,
+            repo,
+            run_id,
+            "run.end",
+            {"exit": None, "meaning": None, "stop": STOP_ABANDONED, "signal": None},
+            environ=environ,
+            now=now,
+        ),
+    )
+    for warning in warnings:
+        if warning is not None:
+            warn(warning)
+
+
+def abandoned_candidate(path):
+    lines = read_lines(path)
+    if not lines or lines[0].get("event") != "run.start" or has_run_end(lines):
+        return None
+    run_dir = lines[0].get("run_dir")
+    return run_dir if isinstance(run_dir, str) and run_dir else None
+
+
+def closed_if_abandoned(root, repo, path):
+    run_dir = abandoned_candidate(path)
+    if run_dir is None:
+        return
+    run_id = os.path.basename(path)[: -len(metrics_writer.EVENT_SUFFIX)]
+    lock = lock_path(run_dir, run_id)
+    try:
+        handle = held_lock(lock, os.O_WRONLY)
+    except (FileNotFoundError, BlockingIOError):
+        return
+    try:
+        if not has_run_end(read_lines(path)):
+            abandoned_close(root, repo, run_id, path)
+    finally:
+        released(lock, handle)
+
+
+def abandoned_runs_closed(identity):
+    folder = os.path.dirname(metrics_writer.event_path(identity["root"], PLUGIN, identity["repo"], identity["run"]))
+    pattern = os.path.join(glob.escape(folder), "*" + metrics_writer.EVENT_SUFFIX)
+    own = metrics_writer.event_path(identity["root"], PLUGIN, identity["repo"], identity["run"])
+    for path in sorted(glob.glob(pattern)):
+        if path == own:
+            continue
+        try:
+            closed_if_abandoned(identity["root"], identity["repo"], path)
+        except Exception as error:
+            warn_failure("closing the abandoned run " + os.path.basename(path), error)
+
+
 def opened(args, repo, cwd, run_dir, models, parallelism):
     try:
         identity = identity_for(args, repo, cwd, run_dir, models)
     except Exception as error:
         warn_failure("opening the run", error)
         return UNRECORDED
-    recorder = Run(identity, parallelism)
+    recorder = Run(identity, parallelism, run_lock(identity))
+    recorder.guarded("the abandoned runs", lambda: abandoned_runs_closed(identity))
     recorder.guarded("the catalogue", write_catalogue)
     recorder.guarded("the run's start", recorder.started)
     return recorder

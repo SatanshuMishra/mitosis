@@ -12,6 +12,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 
+import mitosis
 import referee
 import run
 import test_per_msp_lock_run as stage
@@ -629,14 +630,18 @@ class RelockLockStageChecks(RelockCase):
 
 
 class RelockUsage(RelockCase):
-    def _usage_error(self, completed):
+    def _usage_error(self, completed, meaning):
         self.assertEqual(completed.returncode, 2, tail(completed))
-        self.assertEqual(completed.stdout, "")
+        result = json.loads(completed.stdout.splitlines()[-1])
+        self.assertEqual(result["exit"], 2)
+        self.assertEqual(result["meaning"], meaning)
+        self.assertIsNone(result["plan_id"])
+        self.assertEqual((result["lanes"], result["msps"], result["findings"]), ([], [], []))
 
     def repairable_without_relock_is_a_usage_error(self):
         built = Built(self)
         before = built.lock_record()
-        self._usage_error(built.scratch.build(built.items, "--repairable", CHECK))
+        self._usage_error(built.scratch.build(built.items, "--repairable", CHECK), mitosis.EXIT_MEANING[2])
         self.assertEqual(built.lock_record(), before)
 
     def relock_beside_a_flag_that_builds_plans_or_ships_is_a_usage_error(self):
@@ -652,21 +657,21 @@ class RelockUsage(RelockCase):
             ("--no-run-dir",),
         ):
             with self.subTest(flag=extra[0]):
-                self._usage_error(built.relock(CHECK, extra=extra))
+                self._usage_error(built.relock(CHECK, extra=extra), mitosis.EXIT_MEANING[2])
                 self.assertEqual(built.lock_record(), before)
 
     def a_repairable_path_outside_the_repository_is_a_usage_error(self):
         built = Built(self)
         for path in ("/etc/hosts", "../outside.py", "tests/../../outside.py"):
             with self.subTest(path=path):
-                self._usage_error(built.relock(path))
+                self._usage_error(built.relock(path), mitosis.EXIT_MEANING[2])
 
     def relock_of_an_msp_the_run_does_not_hold_is_a_usage_error(self):
         built = Built(self)
         built.commit({CHECK: REPAIRED_CHECK})
         before = built.lock_record()
         completed = built.relock(CHECK, label="absent")
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("names MSP absent, which the run", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -676,7 +681,7 @@ class RelockUsage(RelockCase):
         built.tree_git("checkout", "-q", "--detach", "HEAD~1")
         before = built.lock_record()
         completed = built.relock(CHECK)
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("is not on " + BRANCH, completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -689,7 +694,7 @@ class RelockUsage(RelockCase):
         lock_fixtures.put(plan, json.dumps({**held, "plan_id": "000000000000"}))
         before = built.lock_record()
         completed = built.relock(CHECK)
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("beside another plan", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -699,7 +704,7 @@ class RelockUsage(RelockCase):
         before = built.lock_record()
         with built.branch_held():
             completed = built.relock(CHECK)
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("in use", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -711,7 +716,7 @@ class RelockUsage(RelockCase):
             held = json.load(handle)
         lock_fixtures.put(plan, json.dumps({**held, "msps": 5}))
         before = built.lock_record()
-        self._usage_error(built.relock(CHECK))
+        self._usage_error(built.relock(CHECK), mitosis.RELOCK_UNUSABLE)
         self.assertEqual(built.lock_record(), before)
 
     def a_relock_journal_mitosis_did_not_write_is_unusable(self):
@@ -719,7 +724,7 @@ class RelockUsage(RelockCase):
         built.commit({CHECK: REPAIRED_CHECK})
         lock_fixtures.put(built.journal, json.dumps({"relocked": ["not-a-commit"]}))
         before = built.lock_record()
-        self._usage_error(built.relock(CHECK))
+        self._usage_error(built.relock(CHECK), mitosis.RELOCK_UNUSABLE)
         self.assertEqual(built.lock_record(), before)
 
     def items_that_lost_the_folded_check_author_are_unusable(self):
@@ -730,7 +735,7 @@ class RelockUsage(RelockCase):
         completed = built.scratch.build(
             built.scratch.items([builder], "other-items.json"), "--relock", LABEL, "--repairable", CHECK
         )
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("check-author", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -749,7 +754,7 @@ class RelockUsage(RelockCase):
         completed = built.scratch.build(
             built.scratch.file("thinned-items.json", json.dumps(thinned)), "--relock", LABEL
         )
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("--items", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -758,7 +763,7 @@ class RelockUsage(RelockCase):
         built.commit({CHECK: REPAIRED_CHECK})
         before = built.lock_record()
         completed = built.relock(CHECK, extra=built.setup(FAILING_SETUP))
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("could not run the repaired checks", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -767,7 +772,7 @@ class RelockUsage(RelockCase):
         built.commit({CHECK: REPAIRED_CHECK})
         before = built.lock_record()
         completed = built.relock(CHECK, extra=built.setup(SETUP_FAILING_ON_THE_WORK))
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("could not run the repaired checks", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -796,7 +801,7 @@ class RelockUsage(RelockCase):
             text=True,
             timeout=lock_fixtures.RUN_LIMIT,
         )
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("inside the repository", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -805,7 +810,7 @@ class RelockUsage(RelockCase):
         built.tree_git("reset", "-q", "--hard", "HEAD~1")
         before = built.lock_record()
         completed = built.relock(CHECK)
-        self._usage_error(completed)
+        self._usage_error(completed, mitosis.RELOCK_UNUSABLE)
         self.assertIn("Lanes landed", completed.stderr)
         self.assertEqual(built.lock_record(), before)
 
@@ -813,7 +818,7 @@ class RelockUsage(RelockCase):
         scratch = lock_fixtures.Scratch()
         self.addCleanup(scratch.close)
         items = scratch.items([step("build", ["calc.py"], LABEL)])
-        self._usage_error(scratch.build(items, "--relock", LABEL))
+        self._usage_error(scratch.build(items, "--relock", LABEL), mitosis.RELOCK_UNUSABLE)
         self.assertFalse(os.path.exists(os.path.join(scratch.run_dir, "state.json")))
 
 

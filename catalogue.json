@@ -479,7 +479,7 @@
       }
     },
     "lane.end": {
-      "description": "Written once when a Lane this invocation dispatched or landed settles to its final state.",
+      "description": "Written once for each Lane this invocation dispatched or landed: when it settles to its final state, or, for a Lane still open, when the invocation ends or stops; a later invocation's close of an abandoned run ends its open Lanes interrupted.",
       "writer": "run.execute",
       "readers": [
         "owner",
@@ -570,7 +570,7 @@
           "unit": "none",
           "includes": "The state only.",
           "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets.",
+          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
           "readers": [
             "owner",
             "pipeline"
@@ -582,7 +582,8 @@
             "blocked",
             "merge-blocked",
             "held",
-            "parked-limit"
+            "parked-limit",
+            "interrupted"
           ]
         },
         "exit": {
@@ -592,7 +593,7 @@
           "unit": "id",
           "includes": "The code only.",
           "excludes": "The Worker's output.",
-          "reading": "0 means the Worker exited cleanly; null when it never exited normally.",
+          "reading": "0 means the Worker exited cleanly; null when it never exited normally; null also when the Lane ended interrupted.",
           "readers": [
             "owner",
             "pipeline"
@@ -606,7 +607,7 @@
           "unit": "seconds",
           "includes": "Wall time of the Lane.",
           "excludes": "Time spent outside the Lane.",
-          "reading": "Higher means longer; 0 means it took under a second or was reused.",
+          "reading": "Higher means longer; 0 means it took under a second or was reused. Null when the Lane ended interrupted.",
           "readers": [
             "owner",
             "pipeline"
@@ -827,7 +828,7 @@
       }
     },
     "run.end": {
-      "description": "Written last, when the invocation ends by any path after its run directory is known.",
+      "description": "Written last, when the invocation ends by any path after its run directory is known: when it returns its exit code, or when a stop signal stops it, or when a later invocation closes it as abandoned.",
       "writer": "mitosis.run_pipeline",
       "readers": [
         "owner",
@@ -844,7 +845,7 @@
           "unit": "id",
           "includes": "Every invocation that knew its run directory.",
           "excludes": "Invocations refused before the run directory was known, which write nothing.",
-          "reading": "0 means every MSP reached a delivered state and reconcile found nothing; null means an uncaught exception ended the run or the run had not ended yet.",
+          "reading": "0 means every MSP reached a delivered state and reconcile found nothing; null means a signal stopped the invocation, it was closed as abandoned, or it has not ended yet; stop says which.",
           "readers": [
             "owner",
             "pipeline"
@@ -864,12 +865,45 @@
             "pipeline"
           ],
           "question": "What does each exit code mean?"
+        },
+        "stop": {
+          "type": "enum",
+          "description": "How the invocation stopped.",
+          "measured_from": "The path that wrote the run end, or a later invocation's close of an abandoned run.",
+          "unit": "none",
+          "includes": "Every run end.",
+          "excludes": "The reason for the stop, which the store never holds.",
+          "reading": "exit means the invocation returned its exit code; signal means a stop signal stopped it and signal names which; abandoned means its process died before it recorded its end, and a later invocation of the same repository closed it once no process held its run lock.",
+          "readers": [
+            "owner",
+            "pipeline"
+          ],
+          "question": "How did each invocation stop?",
+          "values": [
+            "exit",
+            "signal",
+            "abandoned"
+          ]
+        },
+        "signal": {
+          "type": "string",
+          "description": "The name of the stop signal that stopped the invocation, such as SIGTERM.",
+          "measured_from": "The signal the stop handler received.",
+          "unit": "id",
+          "includes": "SIGTERM, SIGHUP and SIGINT.",
+          "excludes": "Signals no handler can catch, such as SIGKILL.",
+          "reading": "Null unless stop is signal.",
+          "readers": [
+            "owner",
+            "pipeline"
+          ],
+          "question": "Which signal stopped the invocation?"
         }
       }
     }
   },
   "summary": {
-    "description": "One line per invocation, written when dispatch ends and again when the invocation ends, counting only this invocation's work and its own spend.",
+    "description": "One line per invocation, written when dispatch ends, again when the invocation ends or a stop signal stops it, and by a later invocation that closes it as abandoned, counting only this invocation's work and its own spend.",
     "fields": {
       "mode": {
         "type": "enum",
@@ -916,7 +950,7 @@
         "unit": "id",
         "includes": "Every invocation that knew its run directory.",
         "excludes": "Invocations refused before the run directory was known, which write nothing.",
-        "reading": "0 means every MSP reached a delivered state and reconcile found nothing; null means an uncaught exception ended the run or the run had not ended yet.",
+        "reading": "0 means every MSP reached a delivered state and reconcile found nothing; null means a signal stopped the invocation, it was closed as abandoned, or it has not ended yet; stop says which.",
         "readers": [
           "owner",
           "pipeline"
@@ -937,6 +971,53 @@
         ],
         "question": "What does each exit code mean?"
       },
+      "stop": {
+        "type": "enum",
+        "description": "How the invocation stopped.",
+        "measured_from": "The path that wrote the summary, or a later invocation's close of an abandoned run.",
+        "unit": "none",
+        "includes": "Every summary but the one written when the dispatch ends.",
+        "excludes": "The reason for the stop, which the store never holds.",
+        "reading": "exit means the invocation returned its exit code; signal means a stop signal stopped it and signal names which; null means the summary was written when the dispatch ended and the invocation has not ended yet; abandoned means its process died before it recorded its end, and a later invocation of the same repository closed it once no process held its run lock.",
+        "readers": [
+          "owner",
+          "pipeline"
+        ],
+        "question": "How did each invocation stop?",
+        "values": [
+          "exit",
+          "signal",
+          "abandoned"
+        ]
+      },
+      "signal": {
+        "type": "string",
+        "description": "The name of the stop signal that stopped the invocation, such as SIGTERM.",
+        "measured_from": "The signal the stop handler received.",
+        "unit": "id",
+        "includes": "SIGTERM, SIGHUP and SIGINT.",
+        "excludes": "Signals no handler can catch, such as SIGKILL.",
+        "reading": "Null unless stop is signal.",
+        "readers": [
+          "owner",
+          "pipeline"
+        ],
+        "question": "Which signal stopped the invocation?"
+      },
+      "partial": {
+        "type": "boolean",
+        "description": "Whether the summary was written before the invocation returned its exit code.",
+        "measured_from": "The path that wrote the summary, or a later invocation's close of an abandoned run.",
+        "unit": "none",
+        "includes": "Every summary.",
+        "excludes": "Nothing else.",
+        "reading": "true when the summary was written before the invocation returned its exit code, at the dispatch's end or at a signal, so later work is missing from it; false when it was written as the invocation returned its exit code; an abandoned close always writes true.",
+        "readers": [
+          "owner",
+          "pipeline"
+        ],
+        "question": "Is this summary the whole invocation?"
+      },
       "plan_id": {
         "type": "string",
         "description": "The id of the plan this invocation built, shared by every invocation of one run directory.",
@@ -944,7 +1025,7 @@
         "unit": "id",
         "includes": "The plan built by this invocation.",
         "excludes": "Nothing else.",
-        "reading": "Null when no plan was built, as in run.start or a plan-only structure stage; two runs with one plan_id are invocations of the same plan.",
+        "reading": "Null when no plan was built, as in run.start or a plan-only structure stage; two runs with one plan_id are invocations of the same plan. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -972,7 +1053,7 @@
         "unit": "count",
         "includes": "Every Step, briefed or not.",
         "excludes": "Steps of earlier plans.",
-        "reading": "With no plan built, the structure's Step count; null when neither exists.",
+        "reading": "With no plan built, the structure's Step count; null when neither exists. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -986,7 +1067,7 @@
         "unit": "count",
         "includes": "Every Lane of the plan, built or not.",
         "excludes": "Lanes of other plans.",
-        "reading": "Null when no plan was built.",
+        "reading": "Null when no plan was built. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1000,7 +1081,7 @@
         "unit": "count",
         "includes": "Every MSP of the plan.",
         "excludes": "MSPs of other plans.",
-        "reading": "Each MSP is one branch and one pull request; null when no plan was built.",
+        "reading": "Each MSP is one branch and one pull request; null when no plan was built. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1014,7 +1095,7 @@
         "unit": "count",
         "includes": "Every cluster of MSPs one agent walks in order.",
         "excludes": "Nothing else.",
-        "reading": "Null when no plan was built.",
+        "reading": "Null when no plan was built. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1028,7 +1109,7 @@
         "unit": "count",
         "includes": "The plan's widest level.",
         "excludes": "What actually ran at once.",
-        "reading": "Higher means more Lanes could build in parallel; null when no plan was built.",
+        "reading": "Higher means more Lanes could build in parallel; null when no plan was built. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1042,7 +1123,7 @@
         "unit": "count",
         "includes": "Lanes this invocation dispatched or landed.",
         "excludes": "Lanes an earlier invocation built.",
-        "reading": "Compare with lane_width and concurrency; 0 means no Lane ran.",
+        "reading": "Compare with lane_width and concurrency; 0 means no Lane ran. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1070,7 +1151,7 @@
         "unit": "count",
         "includes": "This invocation's work only.",
         "excludes": "Work an earlier invocation of the same run directory did.",
-        "reading": "Each count is 0 or more; all 0 means nothing of the kind was settled.",
+        "reading": "Each count is 0 or more; all 0 means nothing of the kind was settled. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1160,6 +1241,20 @@
               "pipeline"
             ],
             "question": "How did this invocation's Lanes end?"
+          },
+          "interrupted": {
+            "type": "integer",
+            "description": "The number of Lanes this invocation dispatched whose Worker was still running when it stopped.",
+            "measured_from": "Counted by mitosis as it ran.",
+            "unit": "count",
+            "includes": "This invocation's dispatched Lanes it ended interrupted.",
+            "excludes": "Other states.",
+            "reading": "0 means none; higher means the invocation stopped, on a signal or on an exit that ended the dispatch early, while that many Workers ran.",
+            "readers": [
+              "owner",
+              "pipeline"
+            ],
+            "question": "How did this invocation's Lanes end?"
           }
         }
       },
@@ -1170,7 +1265,7 @@
         "unit": "seconds",
         "includes": "Lanes this invocation dispatched or landed.",
         "excludes": "Lanes an earlier invocation built.",
-        "reading": "Compare with wall_seconds: Lane seconds above wall seconds mean Lanes overlapped; 0 means no Lane ran.",
+        "reading": "Compare with wall_seconds: Lane seconds above wall seconds mean Lanes overlapped; 0 means no Lane ran. A Lane ended interrupted adds nothing, because its time is unknown. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1184,7 +1279,7 @@
         "unit": "seconds",
         "includes": "Wall time of the invocation.",
         "excludes": "Time spent outside the invocation.",
-        "reading": "Higher means longer; 0 means it took under a second or was reused.",
+        "reading": "Higher means longer; 0 means it took under a second or was reused. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1198,7 +1293,7 @@
         "unit": "count",
         "includes": "This invocation's work only.",
         "excludes": "Work an earlier invocation of the same run directory did.",
-        "reading": "Each count is 0 or more; all 0 means nothing of the kind was settled.",
+        "reading": "Each count is 0 or more; all 0 means nothing of the kind was settled. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1338,9 +1433,9 @@
         "description": "One count per gate.",
         "measured_from": "Counted over this invocation's work.",
         "unit": "count",
-        "includes": "This invocation's work only.",
+        "includes": "Every gate result of this invocation's work, each regate of one MSP included.",
         "excludes": "Work an earlier invocation of the same run directory did.",
-        "reading": "Each count is 0 or more; all 0 means nothing of the kind was settled.",
+        "reading": "Each count is 0 or more and counts every gate result of the invocation, so an MSP gated twice is counted twice, once per outcome; all 0 means nothing was gated. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1424,9 +1519,9 @@
         "description": "The number of gates reused instead of re-run.",
         "measured_from": "Counted by mitosis as it ran.",
         "unit": "count",
-        "includes": "This invocation's MSPs.",
+        "includes": "Every gate result of this invocation's MSPs.",
         "excludes": "Gates that ran.",
-        "reading": "0 means none; higher means more.",
+        "reading": "0 means none; higher means more. It counts every reused gate result of the invocation, so an MSP whose gate was reused twice is counted twice. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1440,7 +1535,7 @@
         "unit": "count",
         "includes": "This invocation's MSPs.",
         "excludes": "Earlier invocations' MSPs.",
-        "reading": "All 0 means every MSP wrote exactly its declared files.",
+        "reading": "All 0 means every MSP wrote exactly its declared files. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1512,7 +1607,7 @@
         "unit": "count",
         "includes": "This invocation's Lanes.",
         "excludes": "Earlier invocations' Lanes.",
-        "reading": "0 means none; higher means more.",
+        "reading": "0 means none; higher means more. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1526,7 +1621,7 @@
         "unit": "count",
         "includes": "This invocation's MSPs.",
         "excludes": "Earlier invocations' MSPs.",
-        "reading": "0 means none; higher means more.",
+        "reading": "0 means none; higher means more. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1602,7 +1697,7 @@
         "unit": "none",
         "includes": "Dispatched and landed Lanes.",
         "excludes": "Lanes never started, and Lanes an earlier invocation built.",
-        "reading": "An empty list means this invocation ran no Lane.",
+        "reading": "An empty list means this invocation ran no Lane. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1703,7 +1798,7 @@
               "unit": "none",
               "includes": "The state only.",
               "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets.",
+              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1715,7 +1810,8 @@
                 "blocked",
                 "merge-blocked",
                 "held",
-                "parked-limit"
+                "parked-limit",
+                "interrupted"
               ]
             },
             "seconds": {
@@ -1725,7 +1821,7 @@
               "unit": "seconds",
               "includes": "Wall time of the Lane.",
               "excludes": "Time spent outside the Lane.",
-              "reading": "Higher means longer; 0 means it took under a second or was reused.",
+              "reading": "Higher means longer; 0 means it took under a second or was reused. Null when the Lane ended interrupted.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1742,7 +1838,7 @@
         "unit": "none",
         "includes": "Finished MSPs.",
         "excludes": "MSPs an earlier invocation finished.",
-        "reading": "An empty list means this invocation finished no MSP.",
+        "reading": "An empty list means this invocation finished no MSP. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1822,6 +1918,41 @@
                 "not-applicable"
               ]
             },
+            "gates": {
+              "type": "array",
+              "description": "Every gate outcome of the MSP in this invocation, in the order its gates ran.",
+              "measured_from": "Each gate result this invocation recorded for the MSP.",
+              "unit": "none",
+              "includes": "Every gate of the MSP in this invocation, a reused one included.",
+              "excludes": "Gates an earlier invocation ran, and each property's reason.",
+              "reading": "An empty list means this invocation never gated the MSP; its last item is the MSP's gate; an inconclusive before a pass means the MSP was gated again before it passed.",
+              "readers": [
+                "owner",
+                "pipeline"
+              ],
+              "question": "How many times was this MSP gated, and how did each gate end?",
+              "items": {
+                "type": "enum",
+                "description": "One gate outcome of the MSP.",
+                "measured_from": "The gate's worst property outcome: inconclusive, then pass. No version from 0.20.0 gives weak or inert.",
+                "unit": "none",
+                "includes": "One gate result of the MSP.",
+                "excludes": "Each property's reason, which the store never holds.",
+                "reading": "pass means every acceptance test passed against the finished work; inconclusive means one could not be judged; not-applicable means none could run; null means the gate could not run. Versions before 0.20.0 also gave weak, when a test passed against every altered copy of the work tried, and inert, when one passed without the work.",
+                "readers": [
+                  "owner",
+                  "pipeline"
+                ],
+                "question": "How did this gate of the MSP end?",
+                "values": [
+                  "pass",
+                  "weak",
+                  "inert",
+                  "inconclusive",
+                  "not-applicable"
+                ]
+              }
+            },
             "reconcile_clean": {
               "type": "boolean",
               "description": "Whether reconcile found nothing for the MSP.",
@@ -1846,7 +1977,7 @@
         "unit": "usd",
         "includes": "Priced models only.",
         "excludes": "Unpriced models and child runs.",
-        "reading": "0 means nothing priced was found; null means the price is unknown.",
+        "reading": "0 means nothing priced was found; null means the price is unknown. A summary written at a stop signal leaves it unknown, because reading transcripts can outlast the time the pipeline's stop allows. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1860,7 +1991,7 @@
         "unit": "tokens",
         "includes": "Every counted assistant message once by its message id.",
         "excludes": "Messages of child runs and messages outside the run's span for the caller.",
-        "reading": "Null when spend could not be read.",
+        "reading": "Null when spend could not be read. A summary written at a stop signal leaves it unknown, because reading transcripts can outlast the time the pipeline's stop allows. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -1946,7 +2077,7 @@
         "unit": "none",
         "includes": "Worker, structure, brief and caller messages.",
         "excludes": "Child runs, whose spend their own summaries carry.",
-        "reading": "An empty list means no counted message was found.",
+        "reading": "An empty list means no counted message was found. It is empty in a summary written at a stop signal, which reads no transcript. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -2110,7 +2241,7 @@
         "unit": "timestamp",
         "includes": "The table's date.",
         "excludes": "Nothing else.",
-        "reading": "Null when spend could not be read.",
+        "reading": "Null when spend could not be read. A summary written at a stop signal leaves it unknown, because reading transcripts can outlast the time the pipeline's stop allows. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -2124,7 +2255,7 @@
         "unit": "none",
         "includes": "Every unpriced model.",
         "excludes": "Priced models.",
-        "reading": "Empty means every counted model was priced.",
+        "reading": "Empty means every counted model was priced. It is empty in a summary written at a stop signal, which reads no transcript. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -2152,7 +2283,7 @@
         "unit": "count",
         "includes": "Calls with no session id and calls whose transcript is gone.",
         "excludes": "Calls that were found.",
-        "reading": "0 means every expected session was found; null means spend could not be read.",
+        "reading": "0 means every expected session was found; null means spend could not be read. A summary written at a stop signal leaves it unknown, because reading transcripts can outlast the time the pipeline's stop allows. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -2166,7 +2297,7 @@
         "unit": "none",
         "includes": "This run's own spend.",
         "excludes": "Child runs.",
-        "reading": "false means usd is a partial sum.",
+        "reading": "false means usd is a partial sum. A summary written at a stop signal is always false, because it reads no transcript.",
         "readers": [
           "owner",
           "pipeline"
@@ -2180,7 +2311,7 @@
         "unit": "none",
         "includes": "Child runs of any plugin.",
         "excludes": "Grandchildren, which name their own parent.",
-        "reading": "Children's usd is never added to this run's usd; an empty list means no child run was found.",
+        "reading": "Children's usd is never added to this run's usd; an empty list means no child run was found. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"
@@ -2266,7 +2397,7 @@
         "unit": "none",
         "includes": "The run's own sessions.",
         "excludes": "Children.",
-        "reading": "own means children are listed and never summed.",
+        "reading": "own means children are listed and never summed. Null can also mean the run was closed as abandoned with no summary of its own, which leaves this unknown.",
         "readers": [
           "owner",
           "pipeline"

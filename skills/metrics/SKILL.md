@@ -87,7 +87,9 @@ SELECT * FROM read_json('~/.plugin-metrics/plugin=mitosis/kind=event/repo=*/*.js
         'undeclared': 'BIGINT',
         'unwritten': 'BIGINT',
         'crossing': 'BIGINT',
-        'meaning': 'VARCHAR'
+        'meaning': 'VARCHAR',
+        'stop': 'VARCHAR',
+        'signal': 'VARCHAR'
     });
 ```
 
@@ -109,6 +111,9 @@ SELECT * FROM read_json('~/.plugin-metrics/plugin=mitosis/kind=summary/repo=*/*.
         'input': 'VARCHAR',
         'exit': 'BIGINT',
         'meaning': 'VARCHAR',
+        'stop': 'VARCHAR',
+        'signal': 'VARCHAR',
+        'partial': 'BOOLEAN',
         'plan_id': 'VARCHAR',
         'run_dir': 'VARCHAR',
         'steps': 'BIGINT',
@@ -118,7 +123,7 @@ SELECT * FROM read_json('~/.plugin-metrics/plugin=mitosis/kind=summary/repo=*/*.
         'lane_width': 'BIGINT',
         'peak_parallel': 'BIGINT',
         'concurrency': 'BIGINT',
-        'lane_states': 'STRUCT("ok" BIGINT, "failed" BIGINT, "blocked" BIGINT, "merge_blocked" BIGINT, "held" BIGINT)',
+        'lane_states': 'STRUCT("ok" BIGINT, "failed" BIGINT, "blocked" BIGINT, "merge_blocked" BIGINT, "held" BIGINT, "interrupted" BIGINT)',
         'lane_seconds': 'DOUBLE',
         'wall_seconds': 'DOUBLE',
         'msp_states': 'STRUCT("shipped" BIGINT, "pushed" BIGINT, "unchanged" BIGINT, "committed" BIGINT, "ship_failed" BIGINT, "blocked" BIGINT)',
@@ -129,7 +134,7 @@ SELECT * FROM read_json('~/.plugin-metrics/plugin=mitosis/kind=summary/repo=*/*.
         'stacking_exceptions': 'BIGINT',
         'tier_models': 'STRUCT("tier" VARCHAR, "model" VARCHAR)[]',
         'lane_runs': 'STRUCT("lane" BIGINT, "msp" VARCHAR, "tier" VARCHAR, "model" VARCHAR, "session_id" VARCHAR, "state" VARCHAR, "seconds" DOUBLE)[]',
-        'msp_runs': 'STRUCT("msp" VARCHAR, "state" VARCHAR, "gate" VARCHAR, "reconcile_clean" BOOLEAN)[]',
+        'msp_runs': 'STRUCT("msp" VARCHAR, "state" VARCHAR, "gate" VARCHAR, "gates" VARCHAR[], "reconcile_clean" BOOLEAN)[]',
         'usd': 'DOUBLE',
         'tokens': 'STRUCT("input" BIGINT, "cache_write_5m" BIGINT, "cache_write_1h" BIGINT, "cache_read" BIGINT, "output" BIGINT)',
         'spend': 'STRUCT("source" VARCHAR, "model" VARCHAR, "tokens" STRUCT("input" BIGINT, "cache_write_5m" BIGINT, "cache_write_1h" BIGINT, "cache_read" BIGINT, "output" BIGINT), "usd" DOUBLE)[]',
