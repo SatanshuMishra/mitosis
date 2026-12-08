@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: active
-Updated: 2026-12-08T07:32:36.416Z
+Updated: 2026-12-08T07:32:42.830Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -13,11 +13,13 @@ Implement mitosis's share of the owner's 2026-12-07 audit intent (M7, M1 for mit
 
 ## Where things stand
 
-Stage 1, interphase feature pathway, unattended: record complete (8 criteria, 31 locked rows in 5 test files, 5 Steps in MSP honest-records, 88 unaffected tests), probes and lock feasibility all pass, spec and items rendered and checked; glossary terms and ADRs 0034 to 0036 written; the one spec review is running. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
+Stage 1 done: interphase handed off (record status handed-off, 9 criteria, 38 locked rows in 5 test files, 5 Steps in MSP honest-records, 87 unaffected tests). The one spec review found nine issues, each fixed once: three relock and hand-off tests moved into result-every-exit, the abandoned close writes to the caller's store and keeps an existing summary, every exit closes open Lanes, summaries are written before the run end, and two signal-handler rows were added as criterion 5.9. Probes, lock feasibility, check_record, check_spec, check_items and tree_guard verify all pass. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
 
 ## Next step
 
-When the spec review reports, fix each issue once, re-render and re-run check_spec and check_items, run tree_guard verify --unattended, set the record handed-off, then record the hand-off decision and run pipeline setup with ~/.mitosis/mitosis/honest-run-records/facts.json.
+Run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug honest-run-records --facts ~/.mitosis/mitosis/honest-run-records/facts.json, fixing every problem an exit 2 names; then pipeline run-do-not-flag with no --close, pipeline drive supervisor, pipeline drive start and one pipeline drive wait in the background.
+
+Needs: D1.
 
 ## Decisions in force
 
