@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: active
-Updated: 2026-12-08T06:42:23.278Z
+Updated: 2026-12-08T07:06:10.008Z
 Next ids: c2 D1 R1 S1
 
 ## Goal
@@ -13,11 +13,11 @@ Implement mitosis's share of the owner's 2026-12-07 audit intent (M7, M1 for mit
 
 ## Where things stand
 
-Stage 1, interphase feature pathway, unattended: grounded, decisions written, record next. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
+Stage 1, interphase feature pathway, unattended: record complete (8 criteria, 31 locked rows in 5 test files, 5 Steps in MSP honest-records, 88 unaffected tests), probes and lock feasibility all pass, spec and items rendered and checked; the one spec review is running. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
 
 ## Next step
 
-Write the interview record for slug honest-run-records (seams, criteria 5.1-5.8, five Steps in one MSP), then run the surface probe, lock feasibility and the complete check.
+Fix what the spec review reports, re-render and re-check, promote the glossary terms and ADRs, run tree_guard verify --unattended, set the record handed-off, then record the hand-off decision and run pipeline setup.
 
 ## Decisions in force
 
