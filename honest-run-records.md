@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: parked
-Updated: 2026-12-08T17:25:18.788Z
+Updated: 2026-12-08T17:40:17.345Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -17,9 +17,7 @@ The owner merged MSP pull request https://github.com/SatanshuMishra/mitosis/pull
 
 ## Next step
 
-The owner merges https://github.com/SatanshuMishra/mitosis/pull/65 into main; then resume_thread on honest-run-records, sync, and run pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug honest-run-records --name feature-merged, which carries the run through clean-up and the release tag.
-
-Needs: D1.
+The drive entered clean-up and runs it next.
 
 ## Decisions in force
 
