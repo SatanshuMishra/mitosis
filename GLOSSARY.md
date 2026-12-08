@@ -31,6 +31,26 @@ A metrics run of any tool whose parent is a mitosis metrics run, because a comma
 **Caller window**:
 The invoking session's messages timed between a metrics run's start and its summary, counted in mitosis's own spend.
 
+**Repository name**:
+The name every record of a metrics run is filed under: the main checkout's folder name, the same from the main checkout, any linked worktree and any of their subfolders.
+_Avoid_: repo folder, worktree name
+
+**Partial summary**:
+A run summary written before its metrics run returned its exit code: when the dispatch ends, at a stop signal, or by the close of an abandoned run.
+_Avoid_: incomplete summary, crash summary
+
+**Interrupted Lane**:
+A Lane whose Worker was still running when its metrics run stopped, recorded as such in the metrics store and never in the run's state.
+_Avoid_: killed Lane, cancelled Lane
+
+**Run lock**:
+The lock a metrics run holds on a file in its run directory for its whole life, which tells a run whose process is gone from one still running.
+_Avoid_: pid file, run marker
+
+**Abandoned run**:
+A metrics run whose process died before it could record its end, closed by the next metrics run of the same repository name once no process holds its run lock.
+_Avoid_: orphan run, zombie run
+
 ## Pull requests
 
 **Facts file**:
@@ -113,6 +133,10 @@ The line the gate appends to the trajectory file for one acceptance test, in the
 **Hand-off**:
 A file or value one tool writes and another reads, such as the result line, state.json, a Worker's reply or an items file, each with one owned schema.
 _Avoid_: interface file, output format
+
+**Result line**:
+The one JSON object mitosis prints as stdout's last line at every exit, holding the exit and its meaning and, for an exit with no run summary, the reason as its only attention line.
+_Avoid_: result JSON, summary line
 
 **Owned schema**:
 The program's JSON Schema that fixes one hand-off's format, carried byte for byte in the contracts folder and checked by whoever writes and whoever reads the hand-off.
