@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: active
-Updated: 2026-12-08T09:10:25.284Z
+Updated: 2026-12-08T09:10:26.001Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -17,7 +17,7 @@ Stage 2 under way: pipeline setup pushed FEATURE branch fix/honest-run-records a
 
 ## Next step
 
-The drive entered ship-check and runs it next.
+The drive entered ship and runs it next.
 
 ## Decisions in force
 
