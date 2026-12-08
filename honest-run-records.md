@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: parked
-Updated: 2026-12-08T16:12:38.739Z
+Updated: 2026-12-08T17:02:56.185Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -17,7 +17,7 @@ The drive built, gated, reviewed and shipped MSP honest-records: pull request ht
 
 ## Next step
 
-The drive entered post-merge and runs it next.
+The drive entered integrate and runs it next.
 
 ## Decisions in force
 
