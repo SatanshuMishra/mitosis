@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
 Status: active
-Updated: 2026-12-08T07:32:42.830Z
+Updated: 2026-12-08T07:33:02.486Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -17,9 +17,7 @@ Stage 1 done: interphase handed off (record status handed-off, 9 criteria, 38 lo
 
 ## Next step
 
-Run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug honest-run-records --facts ~/.mitosis/mitosis/honest-run-records/facts.json, fixing every problem an exit 2 names; then pipeline run-do-not-flag with no --close, pipeline drive supervisor, pipeline drive start and one pipeline drive wait in the background.
-
-Needs: D1.
+The drive entered amend-spec and runs it next.
 
 ## Decisions in force
 
