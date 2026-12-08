@@ -317,26 +317,28 @@ unless an MSP built on this one is already pushed.
 
 ## Reading the result
 
-The exit code is zero only when every MSP reached `shipped`, `pushed`,
-`unchanged` or `committed` and nothing in the JSON result's `findings` list set
-one. Otherwise it is the most severe entry, printed with its meaning on the
-report's last line.
-Each Lane ends `ok`, `failed`, `blocked`, `merge-blocked` or `parked-limit`;
-each MSP ends `shipped`, `pushed`, `unchanged`, `committed`, `ship-failed`,
-`blocked`, `referee-reverted`, `gate-failed` or `parked`. An MSP is
-`unchanged` when its branch adds nothing to its pull request's base, so
-nothing is pushed or opened, and a dependant's pull request stacks on that
-base instead. Of the two Lane states that block dependents, `merge-blocked`
-wants a conflict resolved and `blocked` a predecessor fixed.
+Exit 0 means every MSP reached `shipped`, `pushed`, `unchanged` or
+`committed` and no `findings` entry set a code; else it is the most severe
+entry, with its meaning on the report's last line.
+Lanes end `ok`, `failed`, `blocked`, `merge-blocked` or `parked-limit`; MSPs
+end `shipped`, `pushed`, `unchanged`, `committed`, `ship-failed`, `blocked`,
+`referee-reverted`, `gate-failed` or `parked`. An `unchanged` MSP adds nothing
+to its base, so nothing is pushed or opened and a dependant stacks on that
+base. `merge-blocked` wants a conflict resolved, `blocked` a predecessor
+fixed; both block dependents.
 
-The last line of mitosis's output is one JSON object: the exit code and
-its meaning, every Lane with its state, reason, notes and log paths, every MSP
-with its branch, base, pull request, title, body, gate verdict and reconcile
-findings, and an `attention` list of what to look at. An agent that dispatched mitosis reads that line, not the report.
+Every exit, a refusal, flag error or unexpected error included, ends with one
+JSON object as stdout's last line: the exit code and meaning, each Lane's
+state, reason, notes and log paths, each MSP's branch, base, pull request,
+title, body, gate verdict and reconcile findings, and an `attention` list. An
+exit with no run summary has empty `lanes`, `msps` and `findings`, its reason
+the only `attention` line. A caller reads that line, not the report. A stop
+signal ends mitosis by that same signal after it records the stop, with no
+result line.
 
-The run directory holds the plan, the state, the Steps, every Worker's
-output, and the worktrees, which survive a failure. Read a Lane's log there; its return is a
-claim, and the git log is the record.
+The run directory keeps the plan, state, Steps, Worker output and worktrees,
+which survive a failure. A Lane's return is a claim; its log there and the
+git log are the record.
 
 ## Resuming
 
