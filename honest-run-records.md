@@ -1,6 +1,6 @@
 # honest-run-records: Mitosis records tell the truth: every gate kept, a summary at every stop, the main checkout's name, structured refusal reasons
-Status: active
-Updated: 2026-12-08T09:11:24.448Z
+Status: parked
+Updated: 2026-12-08T09:11:46.340Z
 Next ids: c2 D2 R1 S1
 
 ## Goal
@@ -13,11 +13,13 @@ Implement mitosis's share of the owner's 2026-12-07 audit intent (M7, M1 for mit
 
 ## Where things stand
 
-Stage 2 under way: pipeline setup pushed FEATURE branch fix/honest-run-records and wrote the run home, the run's do-not-flag list keeps 6 entries and closes none, and the drive holds the run with one pipeline drive wait running in the background. Stage 1 done: interphase handed off (record status handed-off, 9 criteria, 38 locked rows in 5 test files, 5 Steps in MSP honest-records, 87 unaffected tests). The one spec review found nine issues, each fixed once: three relock and hand-off tests moved into result-every-exit, the abandoned close writes to the caller's store and keeps an existing summary, every exit closes open Lanes, summaries are written before the run end, and two signal-handler rows were added as criterion 5.9. Probes, lock feasibility, check_record, check_spec, check_items and tree_guard verify all pass. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
+The drive built, gated, reviewed and shipped MSP honest-records: pull request https://github.com/SatanshuMishra/mitosis/pull/64 (mitosis/honest-records into fix/honest-run-records, 22 files, +2136 -152) is open and mergeable, and the run rests in awaiting-merge. At park time denied-terms and release-check passed and the two test jobs were still running; the drive fixes failing CI itself. The review note lists four assumptions, among them a minor bump to 0.25.0 riding on abandoned-runs. Stage 1 done: interphase handed off (record status handed-off, 9 criteria, 38 locked rows in 5 test files, 5 Steps in MSP honest-records, 87 unaffected tests). The one spec review found nine issues, each fixed once: three relock and hand-off tests moved into result-every-exit, the abandoned close writes to the caller's store and keeps an existing summary, every exit closes open Lanes, summaries are written before the run end, and two signal-handler rows were added as criterion 5.9. Probes, lock feasibility, check_record, check_spec, check_items and tree_guard verify all pass. Lighthouse readiness had nothing open; receipts.config.json is committed; no do-not-flag entry closes.
 
 ## Next step
 
-The drive entered awaiting-merge: pull requests are ready to merge; it resumes on pipeline drive event --name merged.
+The owner merges https://github.com/SatanshuMishra/mitosis/pull/64 into fix/honest-run-records; then resume_thread on honest-run-records, sync, and run pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug honest-run-records --name merged, which carries the run to the FEATURE pull request.
+
+Needs: D1.
 
 ## Decisions in force
 
