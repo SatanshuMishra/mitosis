@@ -14,7 +14,6 @@
   "suite": {
     "command": "python3 -m unittest discover tests",
     "junit": null,
-    "timeout_minutes": null,
     "rerun": "PYTHONPATH=tests python3 -m unittest {tests}",
     "isolated": false
   },
@@ -27,7 +26,6 @@
         "run.py",
         "core.py",
         "decompose.py",
-        "briefs.py",
         "shape.py"
       ],
       "driver": "python3 mitosis.py run from a scratch git repository with a local bare remote and stub dispatch, acceptance and pull-request commands (the way tests/test_mitosis.py drives it); read stdout's last JSON line, the exit code, the run directory's state.json and the branches, commits and pull request bodies it leaves",
@@ -106,25 +104,23 @@
     "creating release tags"
   ],
   "measured": {
-    "commit": "7e3a94898b9fd915a2d1579c31d0e71f7edfdb25",
-    "measured_at": "2026-11-02T22:46:07.059Z",
+    "commit": "696c6ad2b9a9b222d23fa721c09b2cc1e99e7633",
+    "measured_at": "2026-12-08T17:03:27.359Z",
     "setup_seconds": null,
     "build_seconds": null,
-    "suite_seconds": 456.178,
-    "suite_exit": 0,
     "start_seconds": null,
     "ready": null,
     "drivers": {
       "mitosis command": {
-        "seconds": 0.078,
+        "seconds": 0.08,
         "exit": 0
       },
       "mitosis skill": {
-        "seconds": 0.073,
+        "seconds": 0.077,
         "exit": 0
       },
       "release check": {
-        "seconds": 0.078,
+        "seconds": 0.076,
         "exit": 0
       }
     }
