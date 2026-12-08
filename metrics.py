@@ -703,9 +703,8 @@ def abandoned_summary(root, repo, run_id, lines):
 
 def unended_lanes(lines):
     ended = {line.get("lane") for line in lines if line.get("event") == "lane.end"}
-    return tuple(
-        line for line in lines if line.get("event") == "lane.start" and line.get("lane") not in ended
-    )
+    latest_start = {line.get("lane"): line for line in lines if line.get("event") == "lane.start"}
+    return tuple(line for lane, line in latest_start.items() if lane not in ended)
 
 
 def has_run_end(lines):
