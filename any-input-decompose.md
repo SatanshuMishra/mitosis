@@ -1,7 +1,7 @@
 # any-input-decompose: Mitosis takes any input fanout takes (asks, specs, items)
 Status: parked
-Updated: 2026-11-09T01:08:52.555Z
-Next ids: c2 D2 R2 S1
+Updated: 2026-12-08T06:27:00.331Z
+Next ids: c2 D3 R2 S1
 
 ## Goal
 
@@ -17,11 +17,16 @@ Not started.
 
 ## Next step
 
+<<<<<<< local
 Decide the lock rule for tests that describe unchanged behaviour, then build the inputs, oracles and harness of the preregistered go/no-go eval and run it. Spec 2 for the pipeline and spec 3 for interphase wait for the eval.
+=======
+The drive entered build and runs it next.
+>>>>>>> origin
 
 ## Decisions in force
 
 - D1 hand-off: build any-input-decompose unattended after fanout-parity merges: Hand off any-input-decompose once fanout-parity merges, from the merged main.
+- D2 hand-off: build the handed-off any-input spec unattended from a clean clone: Build from a clean clone at ~/.mitosis/mitosis/checkouts/any-input-decompose/mitosis, the drive carrying every stage unattended.
 
 ## Open risks
 
