@@ -3,6 +3,27 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.26.0 - 2026-12-10
+
+- A built-in referee path a Step's files name, a test configuration, a
+  snapshot, a baseline, an allowlist or a skip list, now goes to the lock
+  stage of that Step's MSP on `--items`, `--spec` and `--asks` instead of
+  refusing the plan. It leaves the Step's files, joins the plan's locked
+  list and the slice of the MSP's `check_authors` entry, and a check-author
+  session writes it from the spec before any Lane; Steps that name one such
+  path build in one MSP, and a Step whose every file is one is refused.
+- A path the charter locks with a `- Locked:` line is still refused, with
+  exit 3.
+- The fold of an items file's check-author sends a file it writes that
+  matches a built-in referee marker to the lock stage of the MSP of the
+  Steps that take its test files, instead of dropping it.
+- A lock stage whose slice holds a built-in referee path runs even when the
+  feature base already holds it, and the lock record says when nothing ran
+  at the lock, so the gate judges the referee file against the finished
+  work.
+- A relock reads a run built from folded items whose referee file went to
+  the lock stage, and proves a repair of it as a check its lock stage wrote.
+
 ## 0.25.0 - 2026-12-08
 
 - Every gate result of an MSP is kept. The summary's `gates` and

@@ -1,6 +1,6 @@
 # A built run relocks a locked check a fix repaired
 
-Status: accepted. Amends 0006 and the per-MSP lock of 0016.
+Status: accepted. Amends 0006 and the per-MSP lock of 0016. Amended by 0037.
 
 A locked check is held for the whole run. A committed change to a path the charter locks or to a check the lock stage wrote is restored at the gate and at ship, and its MSP is held back as `referee-reverted` with exit 9. That is right for a Worker and wrong for a defect inside the check itself. Acceptance run A3 of the pipeline, on the pull-request repository on 2026-11-15 with mitosis 0.22.0, is the case on record: a review round confirmed a defect in `tests/test_lint_split.py`, one of the run's two check files, its diagnosis named a complete fix, and two fix sessions made no commit because every instance was in a file no session may write. The MSP ended blocked with a draft pull request. That run's check-author was folded, so the rule that stopped the fix was the caller's and mitosis itself would have shipped a changed check with no proof at all; under a charter lock or a lock stage mitosis would have restored it. Neither shape had a way to keep a repair that review asked for.
 

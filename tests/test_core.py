@@ -968,8 +968,6 @@ class Referee(unittest.TestCase):
             (
                 "build: writes tests/test_locked.py, which locked by the charter; no Step may "
                 "write the referee",
-                "conf: writes tests/conftest.py, which matches the referee marker conftest.py; no "
-                "Step may write the referee",
             ),
         )
 

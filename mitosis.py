@@ -2664,9 +2664,11 @@ def relock_excludes(args):
     )
 
 
-def _step_files(items):
+def _step_files(items, sliced=frozenset()):
     return {
-        item.get("name"): frozenset(referee.normalised(path) for path in core._files(item))
+        item.get("name"): frozenset(
+            path for path in (referee.normalised(path) for path in core._files(item)) if path not in sliced
+        )
         for item in items
     }
 
@@ -2674,7 +2676,7 @@ def _step_files(items):
 def folds_as_planned(args, plan, items, root):
     locked = core.charter_locks(check_charter(args.charter), root)[0]
     folded = own_tests.folded(items, locked, planning_shared_files(args))[0]
-    return _step_files(folded) == _step_files(plan.get("items") or ())
+    return _step_files(folded, sliced_paths(plan)) == _step_files(plan.get("items") or ())
 
 
 def folded_check_files(args, plan, root):
@@ -2687,7 +2689,13 @@ def folded_check_files(args, plan, root):
             "--items does not fold into the Steps plan %s holds, so the files of its check-author "
             "Steps %s cannot be read from it" % (plan.get("plan_id"), ", ".join(folded))
         )
-    return tuple(path for author in core.check_author_steps(items) for path in core._files(author))
+    sliced = sliced_paths(plan)
+    return tuple(
+        path
+        for author in core.check_author_steps(items)
+        for path in core._files(author)
+        if referee.normalised(path) not in sliced
+    )
 
 
 def relocked(args, repo, root, run_dir):
