@@ -4197,10 +4197,11 @@ def _pushed_ship(record):
     return shipped if shipped.get("pushed") else None
 
 
-def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
+def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, pushed_before=None):
     run_dir = settings["run_dir"]
     tree = trees[msp]
     prior = state["msps"].get(str(msp)) or {}
+    pushed_before = _pushed_ship(prior) or pushed_before
     state = {
         **state,
         "msps": {
@@ -4351,7 +4352,16 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
         if repair["landed"]:
             return _telling(
                 run_dir,
-                _finish_msp(plan, msp, trees, producers, repair["state"], settings, repairable=False),
+                _finish_msp(
+                    plan,
+                    msp,
+                    trees,
+                    producers,
+                    repair["state"],
+                    settings,
+                    repairable=False,
+                    pushed_before=pushed_before,
+                ),
                 msp,
                 repair["failed"],
             )
@@ -4381,7 +4391,7 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
         state["msps"][str(msp)],
         settings,
         msp_foreign_writes(plan, msp, state["lanes"]),
-        _pushed_ship(prior),
+        pushed_before,
     )
     return write_state(run_dir, _msp_record(state, msp, **shipped, **_told_repairs(told)))
 
@@ -5084,6 +5094,19 @@ def _pins_moved(plan, state, msp):
     )
 
 
+def _behind_producers(state, msp, producers, trees):
+    judged = ((state["msps"].get(str(msp)) or {}).get("gate") or {}).get("commit")
+    path = trees[msp]["path"]
+    return judged is not None and any(
+        branch_exists(path, trees[producer]["branch"])
+        and not git_ok(
+            ["merge-base", "--is-ancestor", "refs/heads/" + trees[producer]["branch"], judged],
+            path,
+        )
+        for producer in producers
+    )
+
+
 def _settled(plan, state, msp, producers, finished, proven=None):
     record = state["msps"].get(str(msp)) or {}
     current = record.get("state")
@@ -5298,7 +5321,9 @@ def execute(
             state = write_state(run_dir, _lock_stopped_record(state, msp, stops[msp]))
             notify(observer, "msp-finished", {"msp": msp, "record": state["msps"][str(msp)]})
             continue
-        if _settled(plan, state, msp, producers[msp], finished, _run_proven(settings, msp)):
+        if _settled(
+            plan, state, msp, producers[msp], finished, _run_proven(settings, msp)
+        ) and not _behind_producers(state, msp, producers[msp], trees):
             continue
         state = _finish_msp(
             plan, msp, trees, producers[msp], state, msp_settings(plan, state, settings, msp)
