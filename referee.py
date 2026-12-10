@@ -91,6 +91,11 @@ def referee_reason(path, locked):
     return None if marker is None else "matches the referee marker %s" % marker
 
 
+def built_in(path, locked):
+    reason = referee_reason(path, locked)
+    return reason is not None and reason != LOCKED_REASON
+
+
 def _folder_markers(markers):
     return tuple(marker for marker in markers if "/" in marker)
 

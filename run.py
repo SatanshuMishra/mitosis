@@ -4403,6 +4403,12 @@ LOCKED_BY_AUTHOR = (
     "MSP %s's branch"
 )
 
+LOCKED_UNJUDGED = (
+    "the %s Step %s wrote %s, which hold no acceptance test, so nothing ran at the lock and the "
+    "gate judges them against the finished work; %s locks them as the first commit of MSP %s's "
+    "branch"
+)
+
 GUARDS_AT_THE_LOCK = (
     "; %s pass on the feature base without the build and guard behaviour that must stay the same"
 )
@@ -4802,11 +4808,16 @@ def _landed_lock(plan, entry, settings, record, base):
     return {
         **noted,
         "state": "ok",
-        "reason": LOCKED_BY_AUTHOR
-        % (core.CHECK_AUTHOR, entry["name"], ", ".join(slice_paths), commit[:12], entry["label"])
-        + _guards_note(guards),
+        "reason": _lock_reason(plan, entry, commit, guards),
         "commit": commit,
     }
+
+
+def _lock_reason(plan, entry, commit, guards):
+    named = (core.CHECK_AUTHOR, entry["name"], ", ".join(entry["slice"]), commit[:12], entry["label"])
+    if not _locked_checks(plan, entry["slice"]):
+        return LOCKED_UNJUDGED % named
+    return LOCKED_BY_AUTHOR % named + _guards_note(guards)
 
 
 def _judged_lock(plan, entry, settings, record, base):
@@ -4857,9 +4868,13 @@ def _continued_lock(plan, entry, settings, models, sandbox, base, first):
     return record if record["state"] != "ok" else _judged_lock(plan, entry, settings, record, base)
 
 
+def _holds_referee(slice_paths):
+    return any(referee.built_in(path, ()) for path in slice_paths)
+
+
 def _msp_lock(plan, entry, settings, command, models, sandbox, base):
     slice_paths = tuple(entry["slice"])
-    if not missing_paths(settings["repo"], base, slice_paths):
+    if not _holds_referee(slice_paths) and not missing_paths(settings["repo"], base, slice_paths):
         return lock_record("ok", ALREADY_LOCKED % (", ".join(slice_paths), base[:12]), commit=base)
     first = _lock_attempt(plan, entry, settings, command, models, sandbox, base)
     if first["state"] != "failed":

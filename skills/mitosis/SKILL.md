@@ -264,20 +264,22 @@ every gate.
 without a run and kept out of the plan id, so `--resume` rebuilds nothing; an
 entry naming no property is refused.
 
-mitosis writes no check-author Step. One an items file declares, a Step with
-`"role": "check-author"`, is folded: each Step whose acceptance names its file
-writes that file, and no lock stage runs. Only a `--plan-file` plan saved with
-check-authors runs the lock stage: each locks its tests on its MSP's branch from its own
-clone at the feature base. Each test must exit 0 with its uncommitted probe
-and each Step hold one that exits 1 there; the locked files alone are the
+An items file's Step with `"role": "check-author"` is folded: each Step whose
+acceptance names its file writes that file; its built-in referee file goes to
+the takers' MSP's lock stage. It runs for an MSP whose Steps name a built-in
+referee path, and for a saved `--plan-file` plan's check-authors: a
+check-author locks on its MSP's branch from a clone of the feature base.
+Each test must exit 0 with its uncommitted probe and each Step hold one that
+exits 1 there; the locked files alone are the
 MSP's first commit. Its record is the MSP's `lock` in JSON
 `msps`; refused twice, the MSP is built and held `gate-failed`, exit 21,
 finding lock-failed; no resume locks it again.
 
 The referee is what judges the work, and no Worker writes it: the charter's
 `- Locked:` lines, plus built-in markers for test configuration, snapshots,
-baselines, allowlists and skip lists. Planning refuses a Step whose files hold
-a referee path, exit 3. A committed write to one is reverted; it, or an
+baselines, allowlists and skip lists. A built-in referee path that a Step's
+files name goes to the lock stage of that Step's MSP; a path the charter locks
+is refused, exit 3. A committed write to one is reverted; it, or an
 acceptance run's write, holds the MSP back `referee-reverted`, exit 9. The JSON
 result's `referee` object names the locked paths, their receipt lock and
 commit. A real run exits 3 on a `- Locked:` path the feature branch lacks, or

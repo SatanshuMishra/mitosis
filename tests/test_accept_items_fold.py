@@ -17,7 +17,7 @@ OTHER_TEST = "tests/test_b.py"
 ALSO = {"file": finishes.TEST_FILE, "test": "A.also"}
 FOLDED = (
     "mitosis: the check-author Step check-author is folded: each Step whose acceptance names its "
-    "files writes them, so no lock stage runs"
+    "files writes them, so no lock stage runs for them"
 )
 DROPPED = (
     "mitosis: tests/test_b.py, written by the check-author Step check-author, is named by no "
@@ -36,9 +36,9 @@ MIDDLE_TEST = "tests/test_m.py"
 SECOND_AUTHOR = "check-author-two"
 UNNAMED = "mitosis: %s, written by the check-author Step check-author, is named by no Step's acceptance "
 KEPT = UNNAMED % HELPER + "and stays with Step first, which already writes it"
-REFEREE = (
+TO_LOCK_STAGE = (
     UNNAMED % MARKER_HELPER
-    + "and is dropped, because it matches the referee marker conftest.py and no Step may write the referee"
+    + "and goes to the lock stage of the MSP of the Steps that take that Step's test files"
 )
 LOCKED = UNNAMED % HELPER + "and is dropped, because it is locked by the charter and no Step may write the referee"
 WAITING = UNNAMED % HELPER + "and is dropped, because the Steps that would write it would wait on each other"
@@ -232,12 +232,14 @@ class ItemsFold(unittest.TestCase):
         self.assertEqual(by_name(plan, "second")["files"], ["b.py", finishes.TEST_FILE])
         self.assertIn(KEPT, completed.stderr.splitlines())
 
-    def a_helper_that_matches_a_referee_marker_is_dropped_and_the_plan_stands(self):
+    def a_helper_that_matches_a_referee_marker_goes_to_the_lock_stage(self):
         steps = [author((finishes.TEST_FILE, MARKER_HELPER)), finishes.builder()]
         completed = self._plan_only(self.scratch.items(steps))
         self._exit(completed, 0)
-        self.assertEqual(by_name(plan_of(self.scratch), "first")["files"], ["a.py", finishes.TEST_FILE])
-        self.assertIn(REFEREE, completed.stderr.splitlines())
+        plan = plan_of(self.scratch)
+        self.assertEqual([entry["slice"] for entry in plan["check_authors"]], [[MARKER_HELPER]])
+        self.assertEqual(by_name(plan, "first")["files"], ["a.py", finishes.TEST_FILE])
+        self.assertIn(TO_LOCK_STAGE, completed.stderr.splitlines())
 
     def a_helper_the_charter_locks_is_dropped_and_the_plan_stands(self):
         scratch = finishes.Scratch({HELPER: HELPER_TEXT})
@@ -358,7 +360,7 @@ def load_tests(loader, tests, pattern):
             "a_check_author_file_no_step_names_goes_to_every_step_that_takes_its_tests",
             "a_helper_some_step_already_writes_stays_with_that_step",
             "a_check_author_file_is_dropped_when_no_step_takes_one_of_its_tests",
-            "a_helper_that_matches_a_referee_marker_is_dropped_and_the_plan_stands",
+            "a_helper_that_matches_a_referee_marker_goes_to_the_lock_stage",
             "a_helper_the_charter_locks_is_dropped_and_the_plan_stands",
             "a_helper_is_dropped_when_sharing_it_would_leave_lanes_waiting_on_each_other",
             "a_helper_declared_shared_reaches_steps_either_side_of_another_step",

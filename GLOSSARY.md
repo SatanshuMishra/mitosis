@@ -98,14 +98,18 @@ The commit holding an MSP's locked checks on top of the feature base: the first 
 _Avoid_: test commit, base commit
 
 **Relock**:
-The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave every acceptance test of the MSP passing at its head. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time.
+The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave every acceptance test of the MSP passing at its head. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time, except a built-in referee path a lock stage wrote, which is proved as a check its lock stage wrote.
 _Avoid_: unlock, second lock stage
 
 **Relock journal**:
 The file in the run dir, one per MSP, listing the commits at which a relock held. A commit the MSP's branch no longer descends from counts for nothing, and an MSP that merges another reads that MSP's journal beside its own.
 
 **Referee path**:
-A path the charter locks, a test-configuration file or snapshot anywhere, or a baseline, allowlist or skip list inside a test location; a Step's own locked acceptance file is handed to its Worker read-only, any other in a Step's files refuses the plan, and a committed write to one is restored and holds its MSP back.
+A path the charter locks, a test-configuration file or snapshot anywhere, or a baseline, allowlist or skip list inside a test location; a Step's own locked acceptance file is handed to its Worker read-only, a built-in referee path in a Step's files goes to the lock stage of that Step's MSP, a charter-locked one there refuses the plan, and a committed write to one is restored and holds its MSP back.
+
+**Built-in referee path**:
+A referee path that matches a built-in referee marker, test configuration or a snapshot anywhere or a baseline, allowlist or skip list inside a test location, and that no `- Locked:` line of the charter names. When a Step's files name one, a check-author session writes it in the lock stage of that Step's MSP before any Lane, and the lock commit locks it.
+_Avoid_: marker path, soft lock
 
 **Gate folder**:
 A clean checkout the gate runs an acceptance test in: a folder outside the Worker's worktree, written from the MSP commit's tree objects with git's settings pinned, holding dependency folders from the repository root or the gate setup command, or a node_modules folder an acceptance run installs, and reset to its target tree before every acceptance run. A gate makes up to as many as the build runs at once, never more than its tests after the first, and one more when a test is run again alone; one test runs in each at a time. It is not a git repository.

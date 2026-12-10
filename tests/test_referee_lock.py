@@ -329,7 +329,7 @@ class RefereeLock(unittest.TestCase):
         self.assertIn(LOCKED, completed.stderr)
         self.assertEqual(scratch.git("branch", "--list", "mitosis/demo").stdout, "")
 
-    def plan_only_refuses_each_referee_marker_path(self):
+    def plan_only_sends_each_referee_marker_path_to_the_lock_stage(self):
         scratch = self._scratch()
         charter = scratch.file("charter.md", PLAIN_CHARTER)
         for index, path in enumerate(
@@ -345,6 +345,7 @@ class RefereeLock(unittest.TestCase):
                 items = scratch.items(
                     [step("build", ["calc.py", path], "demo")], "items-%d.json" % index
                 )
+                run_dir = os.path.join(scratch.tmp, "runs", "marker-%d" % index)
                 completed = scratch.mitosis(
                     "--items",
                     items,
@@ -352,10 +353,12 @@ class RefereeLock(unittest.TestCase):
                     charter,
                     "--plan-only",
                     "--run-dir",
-                    os.path.join(scratch.tmp, "runs", "marker-%d" % index),
+                    run_dir,
                 )
-                self.assertEqual(completed.returncode, 3, "mitosis exit code" + tail(completed))
-                self.assertIn(path, completed.stderr)
+                self.assertEqual(completed.returncode, 0, "mitosis exit code" + tail(completed))
+                with open(os.path.join(run_dir, "plan.json"), encoding="utf-8") as handle:
+                    plan = json.load(handle)
+                self.assertEqual([entry["slice"] for entry in plan["check_authors"]], [[path]])
 
     def plan_only_reports_the_locked_list_as_k2(self):
         scratch = self._scratch({LOCKED: LOCKED_TEXT})
@@ -556,7 +559,7 @@ def load_tests(loader, standard, pattern):
             RefereeLock,
             (
                 "plan_only_refuses_a_step_writing_a_locked_path",
-                "plan_only_refuses_each_referee_marker_path",
+                "plan_only_sends_each_referee_marker_path_to_the_lock_stage",
                 "plan_only_reports_the_locked_list_as_k2",
                 "a_locked_acceptance_file_is_read_only_not_refused",
                 "receipt_lock_matches_receipts_lock",
