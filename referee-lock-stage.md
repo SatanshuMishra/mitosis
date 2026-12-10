@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
-Status: active
-Updated: 2026-12-10T15:24:24.049Z
+Status: parked
+Updated: 2026-12-10T15:24:40.628Z
 Next ids: c3 D3 R1 S1
 
 ## Goal
@@ -18,7 +18,7 @@ interphase handed off the spec referee-lock-stage (docs/specs/referee-lock-stage
 
 ## Next step
 
-The drive entered awaiting-merge: pull requests are ready to merge; it resumes on pipeline drive event --name merged.
+The owner merges MSP pull request https://github.com/SatanshuMishra/mitosis/pull/66 (mitosis/referee-lock into feat/referee-lock-stage); then resume_thread referee-lock-stage, sync, and send pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug referee-lock-stage --name merged.
 
 ## Decisions in force
 
