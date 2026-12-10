@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T15:04:02.851Z
+Updated: 2026-12-10T15:08:57.919Z
 Next ids: c3 D2 R1 S1
 
 ## Goal
@@ -18,7 +18,7 @@ interphase handed off the spec referee-lock-stage (docs/specs/referee-lock-stage
 
 ## Next step
 
-The drive entered lead and runs it next.
+The drive entered review and runs it next.
 
 ## Decisions in force
 
