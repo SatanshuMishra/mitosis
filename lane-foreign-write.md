@@ -1,7 +1,7 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T19:17:26.570Z
-Next ids: c4 D1 R1 S1
+Updated: 2026-12-10T19:37:51.925Z
+Next ids: c4 D2 R1 S1
 
 ## Goal
 
@@ -22,6 +22,8 @@ interphase is writing the spec docs/specs/lane-foreign-write.md (bug pathway, in
 Finish interphase for lane-foreign-write: once the existing suite run with the fix ends, list the existing tests that refer to changed files as unaffected, render and check the spec, run the spec review, then hand off to pipeline setup.
 
 ## Decisions in force
+
+- D1 hand-off: build the lane-foreign-write spec as one MSP of four Steps through the drive: Hand the spec to the pipeline drive. One MSP kept-write with Steps kept-write-exit, kept-write-gate, same-batch-owner and docs-and-release; criterion 5.8, the real-Claude build and the scratch-copy resume, is proven by this session after the build.
 
 ## Open risks
 
