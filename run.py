@@ -3842,6 +3842,7 @@ def _stack_unsettled(plan, msp, state, settings):
     producers = core.msp_producers(plan)
     return not any(
         _settled(
+            plan,
             state,
             other,
             producers[other],
@@ -5076,9 +5077,18 @@ def referee_entries(repo, holders):
     }
 
 
-def _settled(state, msp, producers, finished, proven=None):
+def _pins_moved(plan, state, msp):
+    record = state["msps"].get(str(msp)) or {}
+    return "replayed" in record and record["replayed"] != isolation.msp_replayed(
+        plan, msp, state["lanes"]
+    )
+
+
+def _settled(plan, state, msp, producers, finished, proven=None):
     record = state["msps"].get(str(msp)) or {}
     current = record.get("state")
+    if _pins_moved(plan, state, msp):
+        return False
     if current in ("shipped", MSP_PUSHED):
         pushed = (_pushed_ship(record) or {}).get("pushed")
         return proven is None or pushed is None or pushed.startswith(proven)
@@ -5288,7 +5298,7 @@ def execute(
             state = write_state(run_dir, _lock_stopped_record(state, msp, stops[msp]))
             notify(observer, "msp-finished", {"msp": msp, "record": state["msps"][str(msp)]})
             continue
-        if _settled(state, msp, producers[msp], finished, _run_proven(settings, msp)):
+        if _settled(plan, state, msp, producers[msp], finished, _run_proven(settings, msp)):
             continue
         state = _finish_msp(
             plan, msp, trees, producers[msp], state, msp_settings(plan, state, settings, msp)

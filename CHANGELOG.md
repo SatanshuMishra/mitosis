@@ -10,7 +10,8 @@ only when the version changes, so every release changes it.
   as the branch holds it, is named in the result and the pull request and sets
   no exit code.
 - A Lane landing earlier in the same batch counts as having committed.
-- `--resume` completes a run stopped with exit 8 on a foreign write.
+- `--resume` completes a run stopped with exit 8 on a foreign write, and judges
+  again an MSP committed or shipped on a gate that read the owner's copy.
 - A write to a referee path, or to a test a lock stage locked, is still
   reverted with exit 9.
 

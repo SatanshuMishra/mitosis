@@ -151,6 +151,52 @@ class CommittedOwnerWrite(unittest.TestCase):
         self.assertEqual(len(self.scratch.attempts("support")), 1)
         self.assertEqual(len(self.scratch.attempts("feature")), 1)
 
+    def a_resume_judges_again_a_committed_msp_whose_gate_read_the_owners_copy(self):
+        jobs = {
+            **extending_jobs(),
+            "support": [
+                *extending_jobs()["support"],
+                {"writes": {"helper.py": EXTENDED_HELPER}},
+            ],
+        }
+        completed, _ = self.scratch.built(steps(), jobs, flags=SERIAL)
+        self._exit(completed, 0)
+        state = read_json(self._state_path())
+        tree = self.scratch.worktree_of("mitosis/first")
+        with open(os.path.join(tree, "helper.py"), "w", encoding="utf-8") as handle:
+            handle.write(LOUD_EXTENDED_HELPER)
+        self.scratch.checked("-C", tree, "commit", "-q", "-a", "--amend", "--no-edit")
+        stale_head = self.scratch.checked("-C", tree, "rev-parse", "HEAD").strip()
+        pinned = state["lanes"]["1"]["replayed"]
+        recorded = state["msps"]["0"]
+        settings = {
+            "acceptance_command": self.scratch.stub("accept.py", "unittest", "{file}", "{test}"),
+            "gate_setup": None,
+        }
+        write_json(
+            self._state_path(),
+            {
+                **state,
+                "msps": {
+                    **state["msps"],
+                    "0": {
+                        **recorded,
+                        "replayed": pinned,
+                        "gate": {**recorded["gate"], "commit": stale_head},
+                        "gate_inputs": run.gate_inputs(settings, pinned),
+                    },
+                },
+            },
+        )
+        resumed, summary = self.scratch.built(steps(), jobs, flags=(*SERIAL, "--resume"))
+        self._exit(resumed, 0)
+        self.assertEqual(msp_of(summary, "first")["state"], "committed")
+        self.assertEqual(msp_of(summary, "first")["gate"]["outcome"], "pass")
+        self.assertEqual(self._on_branch("helper.py"), EXTENDED_HELPER)
+        self.assertEqual(read_json(self._state_path())["msps"]["0"]["replayed"], {})
+        self.assertEqual(len(self.scratch.attempts("support")), 2)
+        self.assertEqual(len(self.scratch.attempts("feature")), 1)
+
     def a_kept_write_that_breaks_the_owners_test_is_repaired_before_it_ships(self):
         completed, summary = self.scratch.built(
             steps(),
