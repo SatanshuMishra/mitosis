@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T18:51:06.750Z
+Updated: 2026-12-10T19:17:26.570Z
 Next ids: c4 D1 R1 S1
 
 ## Goal
@@ -15,11 +15,11 @@ mitosis recovers itself when a Lane writes a file another Lane of its MSP owns a
 
 ## Where things stand
 
-Not started.
+interphase is writing the spec docs/specs/lane-foreign-write.md (bug pathway, interview waived). Cause confirmed by probes: the foreign finding sets exit 8, and the gate's pinned map judges the foreign-written file as the owner's copy; a same-batch owner is not counted. Record, repro, absent rows, Step tasks, ADR 0038 and the run's facts file are written; the existing suite is running against the fix to settle which old tests stay unaffected.
 
 ## Next step
 
-Run the full-lane readiness gate and interphase (interview waived by the owner) to spec the D11 fix.
+Finish interphase for lane-foreign-write: once the existing suite run with the fix ends, list the existing tests that refer to changed files as unaffected, render and check the spec, run the spec review, then hand off to pipeline setup.
 
 ## Decisions in force
 
@@ -32,3 +32,6 @@ Run the full-lane readiness gate and interphase (interview waived by the owner) 
 - Intent: /Users/Shared/pipeline-realclaude-2026-12/INTENT.md (J1, J5, J7)
 - Evidence: /Users/Shared/pipeline-realclaude-2026-12/FINDINGS.md (D11)
 - Stopped run state: ~/.mitosis/runs/pipeline/real-claude-tests (read only), Lane 1 repair at 6ef25f05 on mitosis/real-claude in the pipeline repository
+- Spec package: docs/specs/lane-foreign-write.{md,record.json,decisions.md,repro.py,absent.py} in the mitosis checkout
+- Decision record: docs/adr/0038-a-foreign-write-lands-on-top-and-the-gate-judges-it.md (amends 0010)
+- Run facts: ~/.mitosis/mitosis/lane-foreign-write/facts.json
