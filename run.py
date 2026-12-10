@@ -4202,11 +4202,12 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, p
     tree = trees[msp]
     prior = state["msps"].get(str(msp)) or {}
     pushed_before = _pushed_ship(prior) or pushed_before
+    still_pushed = {} if pushed_before is None else {"ship": pushed_before}
     state = {
         **state,
         "msps": {
             **state["msps"],
-            str(msp): {key: prior[key] for key in LOCK_KEYS if key in prior},
+            str(msp): {**{key: prior[key] for key in LOCK_KEYS if key in prior}, **still_pushed},
         },
         "stacking_exceptions": [
             entry for entry in state["stacking_exceptions"] if entry.get("msp") != msp

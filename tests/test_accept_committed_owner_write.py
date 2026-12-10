@@ -32,7 +32,8 @@ FEATURE_TEXT = (
 SUPPORT_HELPER = "def greet():\n    return 'hi'\n"
 EXTENDED_HELPER = "def greet():\n    return 'hi'\n\n\ndef shout(text):\n    return text.upper()\n"
 LOUD_HELPER = "def greet():\n    return 'HELLO'\n"
-LOUD_EXTENDED_HELPER = "def greet():\n    return 'HELLO'\n\n\ndef shout(text):\n    return text.upper()\n"
+FAILING_HELPER = "def greet():\n    return 'HEY'\n"
+LOUD_EXTENDED_HELPER ="def greet():\n    return 'HELLO'\n\n\ndef shout(text):\n    return text.upper()\n"
 SHOUTING_FEATURE = "import helper\n\n\ndef run():\n    return helper.shout('hi')\n"
 PLAIN_FEATURE = "def run():\n    return 'HI'\n"
 KEEP_SUBJECT = "chore(first): keep changes to files other Lanes own (helper.py)"
@@ -291,6 +292,57 @@ class CommittedOwnerWrite(unittest.TestCase):
         with open(self.scratch.pr_log, encoding="utf-8") as handle:
             self.assertEqual(handle.read().splitlines(), ["mitosis/first"])
         self.assertEqual(len(self.scratch.attempts("support")), 2)
+
+    def a_resume_whose_repair_fails_keeps_the_pull_requests_of_the_shipped_stack(self):
+        stacked = [*steps(), CONSUMER_STEP]
+        jobs = {
+            **repairing_jobs(),
+            **CONSUMER_JOBS,
+            "support": [*extending_jobs()["support"], {"writes": {"helper.py": FAILING_HELPER}}],
+        }
+        completed, _ = self.scratch.built(stacked, jobs, push=True, flags=SERIAL)
+        self._exit(completed, 0)
+        state = read_json(self._state_path())
+        opened = [state["msps"][msp]["ship"]["pull_request"] for msp in ("0", "1")]
+        owner_head, stale_head = self._loud_keep_commit()
+        consumer_tree = self.scratch.worktree_of("mitosis/second")
+        self.scratch.checked("-C", consumer_tree, "rebase", "-q", "--onto", stale_head, owner_head)
+        stale_consumer = self.scratch.checked("-C", consumer_tree, "rev-parse", "HEAD").strip()
+        self.scratch.checked("push", "-q", "-f", "origin", "mitosis/first", "mitosis/second")
+        amended = self._amended_to_the_owners_copy_verdict(state, stale_head, shipped=stale_head)
+        consumer = amended["msps"]["1"]
+        write_json(
+            self._state_path(),
+            {
+                **amended,
+                "msps": {
+                    **amended["msps"],
+                    "1": {
+                        **consumer,
+                        "ship": {**consumer["ship"], "pushed": stale_consumer},
+                        "gate": {**consumer["gate"], "commit": stale_consumer},
+                    },
+                },
+            },
+        )
+        for _ in range(2):
+            resumed, summary = self.scratch.built(
+                stacked, jobs, push=True, flags=(*SERIAL, "--resume")
+            )
+            self._exit(resumed, 21)
+            self.assertEqual(msp_of(summary, "first")["state"], "gate-failed")
+            self.assertEqual(msp_of(summary, "second")["state"], "blocked")
+            recorded = read_json(self._state_path())["msps"]
+            self.assertEqual([recorded[msp]["ship"]["pull_request"] for msp in ("0", "1")], opened)
+            self.assertEqual(recorded["1"]["ship"]["pushed"], stale_consumer)
+            self.assertEqual(
+                [msp_of(summary, name)["pull_request"] for name in ("first", "second")], opened
+            )
+        with open(self.scratch.pr_log, encoding="utf-8") as handle:
+            self.assertEqual(handle.read().splitlines(), ["mitosis/first", "mitosis/second"])
+        self.assertEqual(
+            self.scratch.checked("ls-remote", "origin", "mitosis/second").split()[0], stale_consumer
+        )
 
     def a_kept_write_that_breaks_the_owners_test_is_repaired_before_it_ships(self):
         completed, summary = self.scratch.built(
