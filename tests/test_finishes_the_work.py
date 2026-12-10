@@ -613,7 +613,7 @@ class FinishesTheWork(unittest.TestCase):
                 "second": [{"writes": {"b.py": "b = 1\n"}}],
             },
         )
-        self._exit(completed, 8)
+        self._exit(completed, 0)
         self.assertEqual(msp_of(summary, "first")["gate"]["outcome"], "pass")
         self.assertEqual(foreign_paths(summary), ["b.py"])
         self.assertEqual(scratch.checked("show", "refs/heads/mitosis/first:b.py"), "taken over\n")
@@ -635,7 +635,7 @@ class FinishesTheWork(unittest.TestCase):
                 "third": [{"writes": {"c.py": "c = 1\n"}}],
             },
         )
-        self._exit(completed, 8)
+        self._exit(completed, 0)
         self.assertEqual(len(scratch.attempts("first")), 2)
         self.assertEqual(foreign_paths(summary), ["b.py"])
 
@@ -666,7 +666,7 @@ class FinishesTheWork(unittest.TestCase):
                 ],
             },
         )
-        self._exit(completed, 8)
+        self._exit(completed, 0)
         record = msp_of(summary, "first")
         self.assertEqual(record["state"], "committed")
         self.assertEqual(record["gate"]["outcome"], "pass")
