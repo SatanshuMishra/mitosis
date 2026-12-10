@@ -1,7 +1,7 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T13:28:52.027Z
-Next ids: c3 D1 R1 S1
+Updated: 2026-12-10T13:58:32.133Z
+Next ids: c3 D2 R1 S1
 
 ## Goal
 
@@ -21,6 +21,8 @@ interphase is writing the spec referee-lock-stage, unattended with the owner's i
 Finish interphase's spec for slug referee-lock-stage in docs/specs/ (record, criteria, Steps, render, review, ADR 0037, glossary), then pipeline setup and drive start.
 
 ## Decisions in force
+
+- D1 hand-off: build referee-lock-stage unattended through mitosis and the drive: Hand the spec to pipeline setup and the drive unattended: setup cuts feat/referee-lock-stage, the drive builds, reviews and opens the MSP and FEATURE pull requests, and every later gap is filled from I1 to I4 as a recorded assumption.
 
 ## Open risks
 
