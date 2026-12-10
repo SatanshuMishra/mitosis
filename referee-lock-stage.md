@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T13:58:32.133Z
+Updated: 2026-12-10T13:58:36.370Z
 Next ids: c3 D2 R1 S1
 
 ## Goal
@@ -14,11 +14,13 @@ On every input (--items, --spec, --asks), a built-in referee path a Step's files
 
 ## Where things stand
 
-interphase is writing the spec referee-lock-stage, unattended with the owner's intent J3, J5, R8 as I1 to I3: grounding done, record being filled.
+interphase handed off the spec referee-lock-stage (docs/specs/referee-lock-stage.*): 5 Steps, 8 criteria, 13 assumptions, none unproven; ADR 0037 written, amending 0006, 0012, 0016, 0026 and 0033; glossary gained Built-in referee path. Stage 2 set-up next.
 
 ## Next step
 
-Finish interphase's spec for slug referee-lock-stage in docs/specs/ (record, criteria, Steps, render, review, ADR 0037, glossary), then pipeline setup and drive start.
+Write ~/.mitosis/mitosis/referee-lock-stage/facts.json and do-not-flag.md, run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug referee-lock-stage, then pipeline drive supervisor, drive start and drive wait in the background.
+
+Needs: D1.
 
 ## Decisions in force
 
