@@ -266,10 +266,11 @@ entry naming no property is refused.
 
 An items file's Step with `"role": "check-author"` is folded: each Step whose
 acceptance names its file writes that file; its built-in referee file goes to
-the takers' MSP's lock stage. A lock stage runs for an MSP whose Steps name a built-in referee path,
-on any input, and for a saved `--plan-file` plan's check-authors, from its own
-clone at the feature base. Each test must exit 0 with its uncommitted probe
-and each Step hold one that exits 1 there; the locked files alone are the
+the takers' MSP's lock stage. It runs for an MSP whose Steps name a built-in
+referee path, and for a saved `--plan-file` plan's check-authors: a
+check-author locks on its MSP's branch from a clone of the feature base.
+Each test must exit 0 with its uncommitted probe and each Step hold one that
+exits 1 there; the locked files alone are the
 MSP's first commit. Its record is the MSP's `lock` in JSON
 `msps`; refused twice, the MSP is built and held `gate-failed`, exit 21,
 finding lock-failed; no resume locks it again.
