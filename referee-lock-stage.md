@@ -1,7 +1,7 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T15:08:57.919Z
-Next ids: c3 D2 R1 S1
+Updated: 2026-12-10T15:08:58.161Z
+Next ids: c3 D3 R1 S1
 
 ## Goal
 
@@ -23,6 +23,7 @@ The drive entered review and runs it next.
 ## Decisions in force
 
 - D1 hand-off: build referee-lock-stage unattended through mitosis and the drive: Hand the spec to pipeline setup and the drive unattended: setup cuts feat/referee-lock-stage, the drive builds, reviews and opens the MSP and FEATURE pull requests, and every later gap is filled from I1 to I4 as a recorded assumption.
+- D2 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
