@@ -1382,12 +1382,8 @@ def _dirty_paths(tree):
         return ()
 
 
-def _foreign_writes(plan, msp, tree, batch, records):
-    siblings = [
-        index
-        for index, lane in enumerate(plan["lanes"])
-        if lane["msp"] == msp and index not in batch
-    ]
+def _foreign_writes(plan, msp, tree, records):
+    siblings = [index for index, lane in enumerate(plan["lanes"]) if lane["msp"] == msp]
     unsettled = frozenset(
         _norm(path)
         for index in siblings
@@ -1590,7 +1586,7 @@ def dispatch(
                 landed, records = _land_batch(
                     plan, msp, tree_of[msp], batch, held, records, run_dir, settle, header, join
                 )
-                foreign = _foreign_writes(plan, msp, tree_of[msp], batch, records)
+                foreign = _foreign_writes(plan, msp, tree_of[msp], {**records, **landed})
                 for lane in batch:
                     records = settle(
                         records,
@@ -1600,7 +1596,11 @@ def dispatch(
                             "foreign_writes": [
                                 {**entry, "suspects": suspects}
                                 for entry in foreign
-                                for suspects in (_suspects(batch, held, entry["path"]),)
+                                for suspects in (
+                                    _suspects(
+                                        [other for other in batch if other != entry["owner"]], held, entry["path"]
+                                    ),
+                                )
                                 if lane in suspects
                             ],
                         },
@@ -3738,7 +3738,7 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
         else isolation.released(record, claimed)
         for key, record in lanes.items()
     }
-    foreign = _foreign_writes(plan, msp, tree, [lane], {int(key): record for key, record in freed.items()})
+    foreign = _foreign_writes(plan, msp, tree, {int(key): record for key, record in freed.items()})
     earlier = freed[str(lane)]
     return {
         **freed,
