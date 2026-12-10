@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T21:38:52.221Z
+Updated: 2026-12-10T21:39:23.253Z
 Next ids: c4 D3 R1 S1
 
 ## Goal
@@ -19,7 +19,7 @@ The pipeline drive holds the run in review round 2 of MSP kept-write (validate),
 
 ## Next step
 
-Start pipeline drive wait for lane-foreign-write again in the background when the session resumes; when it returns, relay its next sentence and pull request links, then run the real-Claude proofs c2 and c3 on the built code.
+The drive entered lead and runs it next.
 
 ## Decisions in force
 
