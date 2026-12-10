@@ -1,7 +1,7 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T21:53:00.307Z
-Next ids: c4 D3 R1 S1
+Updated: 2026-12-10T21:53:00.703Z
+Next ids: c4 D4 R1 S1
 
 ## Goal
 
@@ -25,6 +25,7 @@ The drive entered review and runs it next.
 
 - D1 hand-off: build the lane-foreign-write spec as one MSP of four Steps through the drive: Hand the spec to the pipeline drive. One MSP kept-write with Steps kept-write-exit, kept-write-gate, same-batch-owner and docs-and-release; criterion 5.8, the real-Claude build and the scratch-copy resume, is proven by this session after the build.
 - D2 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
+- D3 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
