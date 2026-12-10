@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T19:37:51.925Z
+Updated: 2026-12-10T19:37:57.322Z
 Next ids: c4 D2 R1 S1
 
 ## Goal
@@ -15,11 +15,13 @@ mitosis recovers itself when a Lane writes a file another Lane of its MSP owns a
 
 ## Where things stand
 
-interphase is writing the spec docs/specs/lane-foreign-write.md (bug pathway, interview waived). Cause confirmed by probes: the foreign finding sets exit 8, and the gate's pinned map judges the foreign-written file as the owner's copy; a same-batch owner is not counted. Record, repro, absent rows, Step tasks, ADR 0038 and the run's facts file are written; the existing suite is running against the fix to settle which old tests stay unaffected.
+The spec is handed off; the run is being set up for the pipeline drive. Cause confirmed by probes: the foreign finding sets exit 8, the gate's pinned map judges the foreign-written file as the owner's copy, and a same-batch owner is not counted. With the fix, only the six old tests that assert exit 8 move, and they belong to Step kept-write-exit.
 
 ## Next step
 
-Finish interphase for lane-foreign-write: once the existing suite run with the fix ends, list the existing tests that refer to changed files as unaffected, render and check the spec, run the spec review, then hand off to pipeline setup.
+Run pipeline setup for slug lane-foreign-write with ~/.mitosis/mitosis/lane-foreign-write/facts.json, then pipeline run-do-not-flag with no --close, the drive supervisor, drive start and a background drive wait; after the build, run the real-Claude proofs c2 and c3.
+
+Needs: D1.
 
 ## Decisions in force
 
