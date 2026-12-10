@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T21:34:02.918Z
+Updated: 2026-12-10T21:38:52.221Z
 Next ids: c4 D3 R1 S1
 
 ## Goal
@@ -15,11 +15,11 @@ mitosis recovers itself when a Lane writes a file another Lane of its MSP owns a
 
 ## Where things stand
 
-The pipeline drive holds the run: FEATURE branch fix/lane-foreign-write, run home ~/.mitosis/mitosis/lane-foreign-write. Cause confirmed by probes: the foreign finding sets exit 8, the gate's pinned map judges the foreign-written file as the owner's copy, and a same-batch owner is not counted. With the fix, only the six old tests that assert exit 8 move, and they belong to Step kept-write-exit.
+The pipeline drive holds the run in review round 2 of MSP kept-write (validate), after the run lead fixed confirmed finding S1 (a resume re-judges a delivered MSP whose recorded pinned map no longer matches its Lane records). FEATURE branch fix/lane-foreign-write, run home ~/.mitosis/mitosis/lane-foreign-write. The session's drive wait stopped at its two-hour background limit; the drive and its supervisor carry on without it. Cause confirmed by probes: the foreign finding sets exit 8, the gate's pinned map judges the foreign-written file as the owner's copy, and a same-batch owner is not counted. With the fix, only the six old tests that assert exit 8 move, and they belong to Step kept-write-exit.
 
 ## Next step
 
-The drive entered validate and runs it next.
+Start pipeline drive wait for lane-foreign-write again in the background when the session resumes; when it returns, relay its next sentence and pull request links, then run the real-Claude proofs c2 and c3 on the built code.
 
 ## Decisions in force
 
