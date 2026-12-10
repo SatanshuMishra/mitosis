@@ -25,7 +25,8 @@ mitosis takes exactly one of three inputs, and needs nothing else to run:
 All three converge on the same items format before anything downstream runs.
 On `--spec` and `--asks` each Step writes its own acceptance tests: mitosis adds
 every test file a Step's acceptance names to that Step's files, unless the
-charter locks it, so a plan mitosis makes has no check-author Step.
+charter locks it, so a plan mitosis makes has a lock stage only for an MSP
+whose Steps name a built-in referee path.
 
 The file `--items` names is read through mitosis's own items schema,
 `schemas/mitosis-items.schema.json`, which accepts every file h12 accepts and
@@ -379,14 +380,17 @@ mitosis never writes a check-author Step itself, and a structure reply whose
 Step carries a `role` is asked again in the same session. An `--items` file
 may still declare one, and mitosis folds it: each Step whose acceptance names
 a file the check-author writes writes that file with its work, the
-check-author's `after` edges go, and no lock stage runs. A file the
+check-author's `after` edges go, and no lock stage runs unless a Step's
+files, or a check-author's file a Step takes, name a built-in referee path.
+A file the
 check-author writes that no Step's acceptance names, such as a helper its
 tests import, goes to every Step that takes one of that check-author's test
 files; Steps that then write the same file build in one MSP and one Lane, as
 any Steps that share a file other than a joint test file do. Such a file
-stays with a Step that already writes it.
-It is dropped when no Step takes one of that check-author's test files, when
-the charter locks it or it matches a referee marker, which no Step may
+stays with a Step that already writes it. A file that matches a built-in
+referee marker goes to the lock stage of the MSP of the Steps that take that
+check-author's test files. It is dropped when no Step takes one of that
+check-author's test files, when the charter locks it, which no Step may
 write, and when sharing it would leave Lanes waiting on each other. Each
 case prints a notice. Only a saved plan given by
 `--plan-file` that was planned with check-authors keeps them, and they run as
@@ -425,7 +429,8 @@ MSP's branch and worktree from that commit, and never moves the feature
 branch or pushes at lock time, so the lock commit reaches the remote with the
 MSP's branch at ship and its pull request carries its own tests. An MSP whose
 locked files the feature branch already holds is locked there with no
-check-author, so checks locked by hand keep working.
+check-author, so checks locked by hand keep working, unless its slice holds a
+built-in referee path, which a Step's correct result changes.
 
 Each MSP's lock record is its `lock` object in the JSON result's `msps` list,
 which replaces the top-level `lock` of earlier releases. A failed lock holds
@@ -538,7 +543,9 @@ have restored the locked one. A check changed again after its relock is
 restored to the repair, and a repair taken back to what was locked before
 stands. An MSP stacked on another keeps the checks that MSP relocked.
 mitosis holds a folded check neither before nor after a relock, so
-there the relock is the proof and the record. `docs/adr/0033` holds the
+there the relock is the proof and the record. A referee file a lock stage
+wrote, on a run built from folded items too, is relocked as a check its lock
+stage wrote, anchored at the lock commit. `docs/adr/0033` holds the
 reasons and what the proof cannot show.
 
 ## The referee and the gate
@@ -547,10 +554,16 @@ The referee is the set of files that decide whether the work is done, and no
 Worker may write it. A charter names its locked checks one per line, as
 `- Locked: tests/test_search.py`, and mitosis adds built-in referee markers
 for test configuration such as `conftest.py` or `pytest.ini`, snapshots,
-baselines, allowlists and skip lists. Planning refuses a Step whose files
-hold a referee path, with exit 3, before anything is built. A Worker that
-writes one anyway has the file restored from the feature branch, and its MSP
-is held back as `referee-reverted` and never pushed, with exit 9. mitosis
+baselines, allowlists and skip lists. A built-in referee path that a Step's
+files name goes to the lock stage of that Step's MSP, on every input, and a
+check-author session writes it from the spec before any Lane. A path the
+charter locks with a `- Locked:` line is still refused, with exit 3, before
+anything is built. Such a lock holds no acceptance test unless a test file is
+in its slice, so nothing runs at the lock and the gate judges the file
+against the finished work; a Worker's write to it is restored to the lock
+commit's content. A Worker that writes any other referee path has the file
+restored from the feature branch. Either way its MSP is held back as
+`referee-reverted` and never pushed, with exit 9. mitosis
 finds such a write after the MSP's pre-gate commit, and also when that commit
 fails, by comparing the feature branch's tree with the branch head's tree
 through git's tree objects, with replace objects, system and global config,

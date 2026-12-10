@@ -103,7 +103,7 @@ def unwritten(plan, held):
 
 FOLDED_LINE = (
     "the check-author Step %s is folded: each Step whose acceptance names its files writes them, "
-    "so no lock stage runs"
+    "so no lock stage runs for them"
 )
 
 DROPPED_LINE = "%s, written by the check-author Step %s, is named by no Step's acceptance and is dropped"
@@ -121,6 +121,11 @@ KEPT_LINE = (
 REFEREE_LINE = (
     "%s, written by the check-author Step %s, is named by no Step's acceptance and is dropped, "
     "because it %s and no Step may write the referee"
+)
+
+LOCK_STAGE_LINE = (
+    "%s, written by the check-author Step %s, is named by no Step's acceptance and goes to the "
+    "lock stage of the MSP of the Steps that take that Step's test files"
 )
 
 WAITING_LINE = (
@@ -178,14 +183,19 @@ def _shareable(helper):
     return helper.writer is None and helper.barred is None and bool(helper.takers)
 
 
+def _locks(helper):
+    return helper.barred not in (None, referee.LOCKED_REASON) and bool(helper.takers)
+
+
 def _with_helpers(item, paths):
-    added = list(_first_spellings(paths))
+    held = _written((item,))
+    added = [path for path in _first_spellings(paths) if referee.normalised(path) not in held]
     return {**item, "files": list(item.get("files") or []) + added} if added else item
 
 
-def _sharing(kept, helpers):
+def _sharing(kept, helpers, given):
     return [
-        _with_helpers(item, [helper.path for helper in helpers if _shareable(helper) and index in helper.takers])
+        _with_helpers(item, [helper.path for helper in helpers if given(helper) and index in helper.takers])
         for index, item in enumerate(kept)
     ]
 
@@ -199,10 +209,14 @@ def _barred_words(reason):
 
 
 def _helper_line(helper, given):
+    if _locks(helper):
+        return LOCK_STAGE_LINE % (helper.path, helper.author)
     if helper.writer is not None:
         return KEPT_LINE % (helper.path, helper.author, helper.writer)
-    if helper.barred is not None:
+    if helper.barred == referee.LOCKED_REASON:
         return REFEREE_LINE % (helper.path, helper.author, _barred_words(helper.barred))
+    if helper.barred is not None:
+        return DROPPED_LINE % (helper.path, helper.author)
     if referee.normalised(helper.path) in given:
         return SHARED_LINE % (helper.path, helper.author) if helper.takers else None
     return (WAITING_LINE if helper.takers else DROPPED_LINE) % (helper.path, helper.author)
@@ -215,9 +229,12 @@ def folded(items, locked=(), shared_files=()):
     authored = _written(authors)
     taking = [_with_authored_tests(item, authored) for item in core.without_check_author(items)]
     helpers = tuple(helper for author in authors for helper in _helpers(author, taking, locked))
-    sharing = _sharing(taking, helpers)
+    sharing = _sharing(taking, helpers, _shareable)
     apart = _lanes_wait(sharing, shared_files) and not _lanes_wait(taking, shared_files)
     given = frozenset() if apart else _normalised(helper.path for helper in helpers if _shareable(helper))
     folds = tuple(FOLDED_LINE % author.get("name") for author in authors)
     lines = tuple(line for line in (_helper_line(helper, given) for helper in helpers) if line is not None)
-    return (taking if apart else sharing), folds + lines
+    shared = _sharing(
+        taking, helpers, lambda helper: _locks(helper) or (not apart and _shareable(helper))
+    )
+    return shared, folds + lines

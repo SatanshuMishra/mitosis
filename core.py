@@ -9,7 +9,7 @@ import uuid
 
 import referee
 
-__version__ = "0.25.0"
+__version__ = "0.26.0"
 
 PLAN_KEYS = (
     "plan_id",
@@ -1330,10 +1330,29 @@ REFEREE_FILES = (
 )
 
 
+READ_ONLY_LINE = "The locked checks %s are read-only."
+
+REFEREE_WRITE_LINE = (
+    "Write %s exactly as the finished work of MSP %s leaves them: they are referee files no "
+    "Worker may write, and the build is judged against what you write."
+)
+
+
 def referee_line(locked):
     if locked:
-        return "The locked checks %s are read-only. Never write them or any %s" % (", ".join(locked), REFEREE_FILES)
+        return "%s Never write them or any %s" % (READ_ONLY_LINE % ", ".join(locked), REFEREE_FILES)
     return "Never write any %s" % REFEREE_FILES
+
+
+def _referee_lines(brief):
+    locked = brief.get("locked") or ()
+    if brief.get("referee"):
+        return [REFEREE_WRITE_LINE % (", ".join(brief["write_set"]), brief["msp_label"])] + (
+            [READ_ONLY_LINE % ", ".join(locked)] if locked else []
+        )
+    if brief.get("role") != CHECK_AUTHOR or locked:
+        return [referee_line(locked)]
+    return []
 
 
 PROBE_LINE = (
@@ -1389,11 +1408,7 @@ def brief_text(brief):
         [JOINT_LINE % ", ".join(brief["joint"])] if brief.get("joint") else []
     ) + (
         [probe_line(brief["probe_files"])] if brief.get("probe_files") is not None else []
-    ) + (
-        [referee_line(brief.get("locked") or ())]
-        if brief.get("role") != CHECK_AUTHOR or brief.get("locked")
-        else []
-    ) + ["When finished, return your reply as structured output:", brief["return_contract"]]
+    ) + _referee_lines(brief) + ["When finished, return your reply as structured output:", brief["return_contract"]]
     return "\n\n".join("\n".join(part) for part in (header, body, footer)) + "\n"
 
 
@@ -1447,9 +1462,17 @@ def lane_joint_tests(items, lanes, owners):
     )
 
 
-def _check_author_brief(parts, msp, label, probe, packs, charter, source, locked):
-    steps = [{**author, "files": list(paths)} for author, paths in parts]
-    write_set = list(dict.fromkeys(path for _, paths in parts for path in paths))
+def _lock_name(parts, label):
+    if parts:
+        return ", ".join(dict.fromkeys(author["name"] for author, _ in parts))
+    return "%s-%s" % (CHECK_AUTHOR, label)
+
+
+def _check_author_brief(parts, msp, label, probe, packs, charter, source, locked, referees=()):
+    steps = [{**author, "files": list(paths)} for author, paths in parts] + [
+        {**step, "files": list(paths)} for step, paths in referees
+    ]
+    write_set = list(dict.fromkeys(path for _, paths in tuple(parts) + tuple(referees) for path in paths))
     own = frozenset(referee.normalised(path) for path in write_set)
     others = [path for path in locked if referee.normalised(path) not in own]
     read_set, read_overflow = _lane_read_set(steps, tuple(range(len(steps))), packs, write_set)
@@ -1469,15 +1492,15 @@ def _check_author_brief(parts, msp, label, probe, packs, charter, source, locked
         "return_contract": RETURN_CONTRACT,
         "locked": others,
         "probe_files": list(probe),
+        **({"referee": list(dict.fromkeys(path for _, paths in referees for path in paths))} if referees else {}),
     }
-    names = list(dict.fromkeys(author["name"] for author, _ in parts))
     return {
         "msp": msp,
         "label": label,
-        "name": ", ".join(names),
-        "steps": names,
+        "name": _lock_name(parts, label),
+        "steps": list(dict.fromkeys(step["name"] for step in steps)),
         "slice": write_set,
-        "source": parts[0][0].get("source"),
+        "source": (tuple(parts) + tuple(referees))[0][0].get("source"),
         "brief": {**partial, "text": brief_text(partial)},
     }
 
@@ -1665,12 +1688,38 @@ def referee_errors(items, locked):
         for item in items
         for path in _files(item)
         for reason in (referee.referee_reason(path, locked),)
-        if reason is not None
+        if reason == referee.LOCKED_REASON
     )
 
 
+NOTHING_TO_BUILD = (
+    "%s: every file it names is a built-in referee path, which its MSP's lock stage writes, so it "
+    "leaves a Worker nothing to build; name those paths in the files of the Step whose work "
+    "changes them"
+)
+
+
+def built_in_referees(item, locked):
+    return tuple(path for path in _files(item) if referee.built_in(path, locked))
+
+
+def nothing_to_build_errors(items, locked):
+    return tuple(
+        NOTHING_TO_BUILD % item["name"]
+        for item in items
+        if _files(item) and len(built_in_referees(item, locked)) == len(_files(item))
+    )
+
+
+def _without_referees(item, paths):
+    moved = frozenset(paths)
+    if not moved:
+        return item
+    return {**item, "files": [path for path in item["files"] if _norm(path) not in moved]}
+
+
 LockedSteps = collections.namedtuple(
-    "LockedSteps", ("counts", "authors", "locked", "items", "msps", "placed")
+    "LockedSteps", ("counts", "authors", "locked", "items", "msps", "placed", "grouped", "referees")
 )
 
 
@@ -1680,16 +1729,34 @@ def locked_steps(items, charter=None, root=None, shared_files=()):
     if checked["errors"] or lock_errors:
         raise ValidationError(tuple(checked["errors"]) + lock_errors)
     authors = check_author_steps(items)
-    locked = _merged_locks(charter_locked, tuple(path for author in authors for path in _files(author)))
-    built = without_locked_acceptance(without_check_author(items), locked)
-    refused = referee_errors(built, locked)
+    authored = _merged_locks(charter_locked, tuple(path for author in authors for path in _files(author)))
+    grouped = without_locked_acceptance(without_check_author(items), authored)
+    refused = referee_errors(grouped, authored) or nothing_to_build_errors(grouped, authored)
     if refused:
         raise ValidationError(refused)
-    msps = msp_items(built, shared_files)
+    referees = tuple(built_in_referees(item, authored) for item in grouped)
+    locked = _merged_locks(authored, tuple(path for paths in referees for path in paths))
+    built = [_without_referees(item, paths) for item, paths in zip(grouped, referees)]
+    msps = msp_items(grouped, shared_files)
     slice_errors, placed = check_author_slices(authors, built, msps)
     if slice_errors:
         raise ValidationError(slice_errors)
-    return LockedSteps(checked["counts"], authors, locked, built, msps, placed)
+    return LockedSteps(checked["counts"], authors, locked, built, msps, placed, grouped, referees)
+
+
+def _referee_parts(items, referees, msp):
+    return tuple(
+        (
+            {
+                "name": items[index]["name"],
+                "task": items[index].get("task") or items[index]["name"],
+                "source": items[index].get("source"),
+            },
+            referees[index],
+        )
+        for index in msp
+        if referees[index]
+    )
 
 
 def saved_slice_errors(entries, steps):
@@ -1721,8 +1788,10 @@ def plan(
 ):
     shared = tuple(shared_files or ())
     items = [with_task(item) for item in items] if isinstance(items, list) else items
-    counts, authors, locked, items, msps, placed = locked_steps(items, charter, root, shared)
-    lanes = lane_items(items, shared)
+    counts, authors, locked, items, msps, placed, grouped, referees = locked_steps(
+        items, charter, root, shared
+    )
+    lanes = lane_items(grouped, shared)
     tiers = {item["name"]: _tiered(item, risk_markers, history) for item in items}
     packs = context_packs(items, graph, hops, cap)
     labels = tuple(_msp_label(items, msp) for msp in msps)
@@ -1731,7 +1800,7 @@ def plan(
     lane_tiers = tuple(
         "top" if any(tiers[items[i]["name"]] == "top" for i in lane) else "cheap" for lane in lanes
     )
-    owners = lane_msps(items, lanes, shared)
+    owners = lane_msps(grouped, lanes, shared)
     joint = lane_joint_tests(items, lanes, owners)
     edges = lane_after(items, lanes)
     msp_entries = [
@@ -1789,14 +1858,22 @@ def plan(
                 index,
                 labels[index],
                 probe_files(related, index),
-                context_packs([author for author, _ in parts], graph, hops, cap),
+                context_packs(
+                    [author for author, _ in parts]
+                    + [{**step, "files": list(paths)} for step, paths in moved],
+                    graph,
+                    hops,
+                    cap,
+                ),
                 charter,
                 source,
                 locked,
+                moved,
             )
             for index in range(len(msps))
             for parts in (_slice_parts(authors, placed, index),)
-            if parts
+            for moved in (_referee_parts(items, referees, msps[index]),)
+            if parts or moved
         ],
         "folded_check_authors": list(folded),
     }
