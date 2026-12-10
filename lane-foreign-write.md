@@ -1,7 +1,7 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T23:44:11.949Z
-Next ids: c4 D5 R1 S1
+Updated: 2026-12-10T23:44:12.199Z
+Next ids: c4 D6 R1 S1
 
 ## Goal
 
@@ -27,6 +27,7 @@ The drive entered review and runs it next.
 - D2 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D3 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D4 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
+- D5 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
