@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T19:37:57.322Z
+Updated: 2026-12-10T19:38:33.344Z
 Next ids: c4 D2 R1 S1
 
 ## Goal
@@ -19,9 +19,7 @@ The spec is handed off; the run is being set up for the pipeline drive. Cause co
 
 ## Next step
 
-Run pipeline setup for slug lane-foreign-write with ~/.mitosis/mitosis/lane-foreign-write/facts.json, then pipeline run-do-not-flag with no --close, the drive supervisor, drive start and a background drive wait; after the build, run the real-Claude proofs c2 and c3.
-
-Needs: D1.
+The drive entered plan and runs it next.
 
 ## Decisions in force
 
