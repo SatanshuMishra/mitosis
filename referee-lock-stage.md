@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T13:18:06.194Z
+Updated: 2026-12-10T13:28:52.027Z
 Next ids: c3 D1 R1 S1
 
 ## Goal
@@ -14,11 +14,11 @@ On every input (--items, --spec, --asks), a built-in referee path a Step's files
 
 ## Where things stand
 
-Not started.
+interphase is writing the spec referee-lock-stage, unattended with the owner's intent J3, J5, R8 as I1 to I3: grounding done, record being filled.
 
 ## Next step
 
-Run the full-lane readiness gate, then interphase:feature with the interview waived (Work autonomously), then pipeline setup and drive start.
+Finish interphase's spec for slug referee-lock-stage in docs/specs/ (record, criteria, Steps, render, review, ADR 0037, glossary), then pipeline setup and drive start.
 
 ## Decisions in force
 
