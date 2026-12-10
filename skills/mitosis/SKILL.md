@@ -5,9 +5,9 @@ description: Use when one repository holds two or more changes that touch differ
 
 # mitosis
 
-mitosis takes work that one agent would grind through serially, splits it so
-several agents run at once, and produces pull requests a human can merge
-without discovering that the parallelism broke something. A model may produce
+mitosis splits work one agent would do serially so several
+agents run at once, and produces pull requests a human can merge without
+finding that the parallelism broke something. A model may produce
 anything; a model may judge nothing. Every gate in mitosis is a program.
 
 --help describes every flag.
@@ -39,8 +39,8 @@ Do not reach for it when:
 
 mitosis names no model, holds no key and links no SDK. Every model call is a
 subprocess built from a command template the caller passes. Each template is
-split into argv before its placeholders are substituted, so a task containing
-quotes or newlines lands as one argument and is never reinterpreted by a shell.
+split into argv before its placeholders are substituted, so quotes or newlines in a task stay in one
+argument and no shell reinterprets them.
 
 | Flag | Spawns | Placeholders |
 |---|---|---|
@@ -145,8 +145,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --items plan.json --plan-only
 ```
 
 An `after` naming no Step is fatal; a write-set path not yet made, an empty
-`acceptance` and a non-empty `assumptions` are counted, not fatal. When the
-Lanes and tiers look right, run:
+`acceptance` and a non-empty `assumptions` are counted, not fatal. Then run:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --items plan.json \
@@ -229,13 +228,15 @@ finished Lane's write-set from the clone's files, never running git there,
 and lands only those paths as one commit. A finished Lane is `held` until no
 Worker runs in its MSP, and a resume lands it without paying again. A write
 outside the write-set is judged by reconcile only, exit 6, or reverted as a
-referee write, exit 9; the gate never sees it. A new file there that no
+referee write, exit 9; the gate never sees it unless it is a
+foreign write. A new file there that no
 reply names is left out. JSON `sandbox` is
 sandbox-exec or `off`. Each git call
 drops the diff, pathspec, repository and object variables. Producer merges and Lane commits run no hooks; a git command meeting
-another process's lock is retried. A later change to a file whose Lane already
-committed is kept in its own commit and named in the pull request, `attention`
-and the exit code.
+another process's lock is retried. A foreign write, a later
+change to a file whose Lane already committed, lands in its own commit; the
+gate judges it, the pull request and `attention` name it, and it sets no exit
+code.
 
 mitosis orders no Steps itself: Lanes sharing a risk marker, a recorded
 regression, a migration folder or an import run in parallel and are named in
@@ -377,7 +378,7 @@ from. Every command mitosis starts gets `PLUGIN_METRICS_PARENT` naming the run.
 
 ## Checking an installed copy
 
---version prints the installed plugin's version, and its tests ship with it:
+--version prints the installed version; its tests ship with it:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --version
