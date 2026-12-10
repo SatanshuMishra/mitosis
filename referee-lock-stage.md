@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: parked
-Updated: 2026-12-10T16:22:25.645Z
+Updated: 2026-12-10T17:02:55.350Z
 Next ids: c3 D3 R1 S1
 
 ## Goal
@@ -18,7 +18,7 @@ interphase handed off the spec referee-lock-stage (docs/specs/referee-lock-stage
 
 ## Next step
 
-The drive entered integrate and runs it next.
+The drive entered feature-pr and runs it next.
 
 ## Decisions in force
 
