@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T19:38:43.074Z
+Updated: 2026-12-10T19:46:38.667Z
 Next ids: c4 D2 R1 S1
 
 ## Goal
@@ -19,7 +19,7 @@ The pipeline drive holds the run: FEATURE branch fix/lane-foreign-write, run hom
 
 ## Next step
 
-When the drive wait returns, relay its next sentence and pull request links; then run the real-Claude proofs c2 (a Sonnet-pinned build on a scratch repository whose later Step needs an earlier Step's file) and c3 (resume of a scratch copy of the real-claude-tests run state with a scratch clone of the pipeline repository and --no-push) on the built code.
+The drive entered review and runs it next.
 
 ## Decisions in force
 
