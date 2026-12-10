@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-10T20:33:32.016Z
+Updated: 2026-12-10T20:38:31.813Z
 Next ids: c4 D2 R1 S1
 
 ## Goal
@@ -19,7 +19,7 @@ The pipeline drive holds the run: FEATURE branch fix/lane-foreign-write, run hom
 
 ## Next step
 
-The drive entered validate and runs it next.
+The drive entered lead and runs it next.
 
 ## Decisions in force
 
