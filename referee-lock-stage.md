@@ -1,6 +1,6 @@
 # referee-lock-stage: mitosis builds a spec whose correct result changes a built-in referee file
 Status: active
-Updated: 2026-12-10T13:58:36.370Z
+Updated: 2026-12-10T13:59:28.579Z
 Next ids: c3 D2 R1 S1
 
 ## Goal
@@ -18,9 +18,7 @@ interphase handed off the spec referee-lock-stage (docs/specs/referee-lock-stage
 
 ## Next step
 
-Write ~/.mitosis/mitosis/referee-lock-stage/facts.json and do-not-flag.md, run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/mitosis --slug referee-lock-stage, then pipeline drive supervisor, drive start and drive wait in the background.
-
-Needs: D1.
+The drive entered plan and runs it next.
 
 ## Decisions in force
 
