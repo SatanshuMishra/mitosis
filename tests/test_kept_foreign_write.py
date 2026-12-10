@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import core
 import isolation
+import isolation
 import mitosis
 import run
 import test_run
@@ -96,6 +97,23 @@ class SameBatchOwner(test_run.RepoCase):
         )
         self.assertEqual(records[support]["foreign_writes"], [])
         self.assertEqual(self._on_branch(branch, "helper.py"), GREET_AND_SHOUT.strip())
+
+
+class KeptWritePins(unittest.TestCase):
+    def a_foreign_write_is_judged_as_the_branch_holds_it(self):
+        plan = {
+            "lanes": [{"msp": 0, "steps": ["support"]}, {"msp": 0, "steps": ["feature"]}],
+            "msps": [{"label": "first", "steps": ["support", "feature"]}],
+        }
+        records = {
+            "0": {"state": "ok", "replayed": {}},
+            "1": {
+                "state": "ok",
+                "replayed": {"helper.py": [100644, "0" * 40], "notes.txt": None},
+                "foreign_writes": [{"path": "helper.py", "owner": 0, "suspects": [1]}],
+            },
+        }
+        self.assertEqual(isolation.msp_replayed(plan, 0, records), {"notes.txt": None})
 
 
 def load_tests(loader, tests, pattern):
