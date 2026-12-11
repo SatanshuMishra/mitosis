@@ -1,7 +1,7 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-11T06:42:02.448Z
-Next ids: c4 D6 R1 S1
+Updated: 2026-12-11T06:42:02.736Z
+Next ids: c4 D7 R1 S1
 
 ## Goal
 
@@ -28,6 +28,7 @@ The drive entered validate and runs it next.
 - D3 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D4 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D5 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
+- D6 lead: integrate unproven: validate: The one unproven lighthouse path is criterion 5.8. The spec assigns that real-Claude proof, with the installed new version, to the driving session after merge, so it is outside the run and nothing changed.
 
 ## Open risks
 
