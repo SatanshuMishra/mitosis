@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-11T00:02:48.293Z
+Updated: 2026-12-11T00:12:18.086Z
 Next ids: c4 D6 R1 S1
 
 ## Goal
@@ -9,17 +9,17 @@ mitosis recovers itself when a Lane writes a file another Lane of its MSP owns a
 
 ## Done when
 
-- [ ] c1 The run's MSP pull requests and FEATURE pull request are open with review green or their blockers listed
-- [ ] c2 A real-Claude mitosis build whose Step needs a file another Lane's Step owns finishes (D11 proof 1)
-- [ ] c3 A scratch copy of the stopped real-claude-tests mitosis run state completes on --resume, the original untouched (D11 proof 2)
+- [x] c1 The run's MSP pull requests and FEATURE pull request are open with review green or their blockers listed evidence: SatanshuMishra/mitosis#68 open into fix/lane-foreign-write, review round 2 green, CI green on c95a46c, mergeable
+- [x] c2 A real-Claude mitosis build whose Step needs a file another Lane's Step owns finishes (D11 proof 1) evidence: a real build from the built head c95a46c with claude-sonnet-5-5 Workers exited 0, MSP committed, gate pass 2 of 2, helper.py kept on top and named as a foreign write; evidence/d11-proofs/build in /Users/Shared/pipeline-realclaude-2026-12
+- [x] c3 A scratch copy of the stopped real-claude-tests mitosis run state completes on --resume, the original untouched (D11 proof 2) evidence: --resume of a scratch copy of real-claude-tests from the built head exited 0, MSP committed at 6ef25f05, gate 32 pass 0 inconclusive, no Worker dispatched; original run home's 100 files hash the same; evidence/d11-proofs/resume
 
 ## Where things stand
 
-The pipeline drive holds the run in review round 2 of MSP kept-write (validate), after the run lead fixed confirmed finding S1 (a resume re-judges a delivered MSP whose recorded pinned map no longer matches its Lane records). FEATURE branch fix/lane-foreign-write, run home ~/.mitosis/mitosis/lane-foreign-write. The session's drive wait stopped at its two-hour background limit; the drive and its supervisor carry on without it. Cause confirmed by probes: the foreign finding sets exit 8, the gate's pinned map judges the foreign-written file as the owner's copy, and a same-batch owner is not counted. With the fix, only the six old tests that assert exit 8 move, and they belong to Step kept-write-exit.
+The run rests in awaiting-merge with SatanshuMishra/mitosis#68 (mitosis/kept-write into fix/lane-foreign-write). Both D11 proofs passed with real Claude and are recorded under D11 in FINDINGS.md and in RESULTS.md. FEATURE branch fix/lane-foreign-write, run home ~/.mitosis/mitosis/lane-foreign-write.
 
 ## Next step
 
-The drive entered awaiting-merge: pull requests are ready to merge; it resumes on pipeline drive event --name merged.
+The owner merges SatanshuMishra/mitosis#68; then send pipeline drive event --name merged for lane-foreign-write and wait for the FEATURE pull request.
 
 ## Decisions in force
 
