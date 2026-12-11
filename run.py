@@ -1382,12 +1382,8 @@ def _dirty_paths(tree):
         return ()
 
 
-def _foreign_writes(plan, msp, tree, batch, records):
-    siblings = [
-        index
-        for index, lane in enumerate(plan["lanes"])
-        if lane["msp"] == msp and index not in batch
-    ]
+def _foreign_writes(plan, msp, tree, records):
+    siblings = [index for index, lane in enumerate(plan["lanes"]) if lane["msp"] == msp]
     unsettled = frozenset(
         _norm(path)
         for index in siblings
@@ -1590,7 +1586,7 @@ def dispatch(
                 landed, records = _land_batch(
                     plan, msp, tree_of[msp], batch, held, records, run_dir, settle, header, join
                 )
-                foreign = _foreign_writes(plan, msp, tree_of[msp], batch, records)
+                foreign = _foreign_writes(plan, msp, tree_of[msp], {**records, **landed})
                 for lane in batch:
                     records = settle(
                         records,
@@ -1600,7 +1596,11 @@ def dispatch(
                             "foreign_writes": [
                                 {**entry, "suspects": suspects}
                                 for entry in foreign
-                                for suspects in (_suspects(batch, held, entry["path"]),)
+                                for suspects in (
+                                    _suspects(
+                                        [other for other in batch if other != entry["owner"]], held, entry["path"]
+                                    ),
+                                )
                                 if lane in suspects
                             ],
                         },
@@ -3738,7 +3738,7 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
         else isolation.released(record, claimed)
         for key, record in lanes.items()
     }
-    foreign = _foreign_writes(plan, msp, tree, [lane], {int(key): record for key, record in freed.items()})
+    foreign = _foreign_writes(plan, msp, tree, {int(key): record for key, record in freed.items()})
     earlier = freed[str(lane)]
     return {
         **freed,
@@ -3842,6 +3842,7 @@ def _stack_unsettled(plan, msp, state, settings):
     producers = core.msp_producers(plan)
     return not any(
         _settled(
+            plan,
             state,
             other,
             producers[other],
@@ -4196,15 +4197,17 @@ def _pushed_ship(record):
     return shipped if shipped.get("pushed") else None
 
 
-def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
+def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, pushed_before=None):
     run_dir = settings["run_dir"]
     tree = trees[msp]
     prior = state["msps"].get(str(msp)) or {}
+    pushed_before = _pushed_ship(prior) or pushed_before
+    still_pushed = {} if pushed_before is None else {"ship": pushed_before}
     state = {
         **state,
         "msps": {
             **state["msps"],
-            str(msp): {key: prior[key] for key in LOCK_KEYS if key in prior},
+            str(msp): {**{key: prior[key] for key in LOCK_KEYS if key in prior}, **still_pushed},
         },
         "stacking_exceptions": [
             entry for entry in state["stacking_exceptions"] if entry.get("msp") != msp
@@ -4350,7 +4353,16 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
         if repair["landed"]:
             return _telling(
                 run_dir,
-                _finish_msp(plan, msp, trees, producers, repair["state"], settings, repairable=False),
+                _finish_msp(
+                    plan,
+                    msp,
+                    trees,
+                    producers,
+                    repair["state"],
+                    settings,
+                    repairable=False,
+                    pushed_before=pushed_before,
+                ),
                 msp,
                 repair["failed"],
             )
@@ -4380,7 +4392,7 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True):
         state["msps"][str(msp)],
         settings,
         msp_foreign_writes(plan, msp, state["lanes"]),
-        _pushed_ship(prior),
+        pushed_before,
     )
     return write_state(run_dir, _msp_record(state, msp, **shipped, **_told_repairs(told)))
 
@@ -5076,9 +5088,31 @@ def referee_entries(repo, holders):
     }
 
 
-def _settled(state, msp, producers, finished, proven=None):
+def _pins_moved(plan, state, msp):
+    record = state["msps"].get(str(msp)) or {}
+    return "replayed" in record and record["replayed"] != isolation.msp_replayed(
+        plan, msp, state["lanes"]
+    )
+
+
+def _behind_producers(state, msp, producers, trees):
+    judged = ((state["msps"].get(str(msp)) or {}).get("gate") or {}).get("commit")
+    path = trees[msp]["path"]
+    return judged is not None and any(
+        branch_exists(path, trees[producer]["branch"])
+        and not git_ok(
+            ["merge-base", "--is-ancestor", "refs/heads/" + trees[producer]["branch"], judged],
+            path,
+        )
+        for producer in producers
+    )
+
+
+def _settled(plan, state, msp, producers, finished, proven=None):
     record = state["msps"].get(str(msp)) or {}
     current = record.get("state")
+    if _pins_moved(plan, state, msp):
+        return False
     if current in ("shipped", MSP_PUSHED):
         pushed = (_pushed_ship(record) or {}).get("pushed")
         return proven is None or pushed is None or pushed.startswith(proven)
@@ -5288,7 +5322,9 @@ def execute(
             state = write_state(run_dir, _lock_stopped_record(state, msp, stops[msp]))
             notify(observer, "msp-finished", {"msp": msp, "record": state["msps"][str(msp)]})
             continue
-        if _settled(state, msp, producers[msp], finished, _run_proven(settings, msp)):
+        if _settled(
+            plan, state, msp, producers[msp], finished, _run_proven(settings, msp)
+        ) and not _behind_producers(state, msp, producers[msp], trees):
             continue
         state = _finish_msp(
             plan, msp, trees, producers[msp], state, msp_settings(plan, state, settings, msp)

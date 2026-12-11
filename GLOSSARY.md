@@ -115,6 +115,10 @@ _Avoid_: marker path, soft lock
 A clean checkout the gate runs an acceptance test in: a folder outside the Worker's worktree, written from the MSP commit's tree objects with git's settings pinned, holding dependency folders from the repository root or the gate setup command, or a node_modules folder an acceptance run installs, and reset to its target tree before every acceptance run. A gate makes up to as many as the build runs at once, never more than its tests after the first, and one more when a test is run again alone; one test runs in each at a time. It is not a git repository.
 _Avoid_: gate tree, normalized worktree
 
+**Foreign write**:
+A Lane's change to a file another Lane of its MSP owns that lands after that Lane's commit; mitosis keeps it in its own commit on top, judges it at the gate as the branch holds it and names it in the result and the pull request.
+_Avoid_: stray write, cross-Lane write, sibling write
+
 **Ignored file**:
 A file in the Worker's worktree that the MSP's commit does not carry; it never reaches the gate, is listed in the MSP's `ignored` list and is never restored.
 _Avoid_: stray, uncommitted write
@@ -127,7 +131,7 @@ A Lane whose Worker stopped at a usage limit, or that was not dispatched after o
 _Avoid_: paused Lane, failed Lane
 
 **Finding**:
-One entry of the run's findings list: a Lane or MSP result that keeps the run from exit 0, with its kind and its exit code.
+One entry of the run's findings list: a Lane or MSP result, with its kind and its exit code; every kind but an undeclared write and a foreign write keeps the run from exit 0.
 
 **Outcome entry**:
 The line the gate appends to the trajectory file for one acceptance test, in the K6 shape receipts' trajectory store holds.

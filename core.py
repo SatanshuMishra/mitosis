@@ -9,7 +9,7 @@ import uuid
 
 import referee
 
-__version__ = "0.26.0"
+__version__ = "0.26.1"
 
 PLAN_KEYS = (
     "plan_id",

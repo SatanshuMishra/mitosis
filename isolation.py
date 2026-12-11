@@ -647,12 +647,15 @@ def released(record, paths):
 
 
 def msp_replayed(plan, msp, lane_records):
+    released = {entry["path"] for entry in run.msp_foreign_writes(plan, msp, lane_records)}
     found = {}
     for index, lane in enumerate(plan.get("lanes") or []):
         record = lane_records.get(str(index)) or {}
         if lane["msp"] != msp or record.get("state") != "ok":
             continue
         for path, entry in sorted((record.get("replayed") or {}).items()):
+            if path in released:
+                continue
             found = found if path in found else {**found, path: entry}
     return found
 
