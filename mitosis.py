@@ -2063,7 +2063,7 @@ def findings(state, plan):
     return _lock_findings(state, plan) + _lane_findings(plan, lane_records) + msps
 
 
-NOISE_KINDS = ("undeclared",)
+NOISE_KINDS = ("undeclared", "foreign")
 
 
 def exit_code(state, plan):

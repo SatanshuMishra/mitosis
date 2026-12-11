@@ -255,7 +255,7 @@ Worker exits, mitosis reads the Lane's write-set from the clone's files,
 without running git in the clone, writes those paths into its checkout and
 commits them as the Lane's landing; a write-set path behind a symbolic-link
 folder fails the Lane. A file changed outside the write-set is replayed into
-mitosis's checkout as an uncommitted change and judged by reconcile alone:
+mitosis's checkout as an uncommitted change and judged by reconcile alone, a foreign write aside:
 an undeclared write is kept and reported and does not set the run's exit code, and a
 referee write is reverted and exits 9. A file that is new and outside the
 write-set is replayed only when the Worker's reply names it in
@@ -264,7 +264,8 @@ listed under left_out in the Lane's record, the MSP's reconcile record
 and the pull request's trade-offs. It is no finding and never holds an MSP
 back, and a repair of that Lane is told which were left out. So a folder a tool drops into a Worker's clone never reaches
 a pull request. The gate and every acceptance run see such a path as it stood when
-the Lane started, so an uncommitted helper never makes a test pass. A Lane
+the Lane started, a foreign write aside, so an uncommitted helper never makes
+a test pass. A Lane
 does not see a sibling's uncommitted writes.
 
 Without `--worker-sandbox` the clone keeps git state apart, but a Worker can
@@ -703,6 +704,11 @@ reported, a file a sibling had overwritten reaches the gate again, and an MSP
 built on the repaired one merges the repair before its own gate. A repair that
 stops at a usage limit parks the MSP with exit 13, and `--resume` finishes it.
 
+A foreign write, a Lane's change to a file another Lane of its MSP owns and had
+already committed, lands on top of that Lane's commit in its own commit, and
+the gate judges it as the branch holds it; the result and the pull request name
+it, and it sets no exit code.
+
 A base submodule whose gitlink the branch changed and whose commits cannot be
 read holds the MSP back as `gate-failed`, with exit 21, and a gate error
 saying the submodule cannot be judged. A committed referee write inside a base
@@ -741,8 +747,9 @@ After the limit resets, `--resume` runs every Lane that is not `ok`.
 
 The JSON result's `findings` list carries one entry per problem the run
 found, each naming its MSP, its Lane, its kind, its exit code and a detail,
-and the exit code is the most severe finding's, an undeclared write aside,
-which is reported with exit 6 and sets no exit code.
+and the exit code is the most severe finding's, an undeclared write and
+a foreign write aside, which are reported with exit 6 and exit 8 and set no
+exit code.
 
 ## Metrics
 

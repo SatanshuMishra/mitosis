@@ -3,6 +3,21 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.26.1 - 2026-12-10
+
+- A foreign write, a Lane's change to a file another Lane of its MSP owns and
+  had already committed, lands in its own commit on top, is judged by the gate
+  as the branch holds it, is named in the result and the pull request and sets
+  no exit code.
+- A Lane landing earlier in the same batch counts as having committed.
+- `--resume` completes a run stopped with exit 8 on a foreign write, and judges
+  again an MSP committed or shipped on a gate that read the owner's copy,
+  along with every MSP stacked on it; a pushed or shipped MSP it judges again
+  keeps its push and pull request, even when it then ends blocked or
+  gate-failed.
+- A write to a referee path, or to a test a lock stage locked, is still
+  reverted with exit 9.
+
 ## 0.26.0 - 2026-12-10
 
 - A built-in referee path a Step's files name, a test configuration, a

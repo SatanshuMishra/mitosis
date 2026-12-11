@@ -1962,13 +1962,17 @@ class GateExit(unittest.TestCase):
             "reconcile found an MSP that changed nothing though it declared files",
         )
 
-    def a_lane_that_changed_a_siblings_file_exits_eight(self):
+    def a_lane_that_changed_a_siblings_file_exits_zero(self):
         state = self._state(gate={"outcome": "pass", "blocks": False})
         state = {
             **state,
             "lanes": {"0": {"state": "ok", "foreign_writes": [{"path": "impl.py", "owner": 0, "suspects": [0]}]}},
         }
-        self.assertEqual(mitosis.exit_code(state, self.PLAN), mitosis.EXIT_FOREIGN)
+        self.assertEqual(mitosis.exit_code(state, self.PLAN), mitosis.EXIT_SHIPPED)
+        self.assertEqual(
+            [(entry["kind"], entry["detail"]) for entry in mitosis.findings(state, self.PLAN)],
+            [("foreign", "impl.py")],
+        )
         self.assertIn("another Lane", mitosis.EXIT_MEANING[mitosis.EXIT_FOREIGN])
 
     def a_referee_reverted_msp_exits_nine(self):

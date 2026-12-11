@@ -737,7 +737,7 @@ class WorkerIsolation(unittest.TestCase):
         )
         self.assertEqual(scratch.checked("show", "mitosis/demo:stray.txt"), "stray\n")
         self.assertFalse(os.path.exists(os.path.join(scratch.repo, "stray.txt")))
-        self.assertEqual(completed.returncode, 8, "mitosis exit code" + tail(completed))
+        self.assertEqual(completed.returncode, 0, "mitosis exit code" + tail(completed))
 
     def a_new_file_outside_the_write_set_the_reply_does_not_name_is_left_out(self):
         scratch = self._scratch()
@@ -777,7 +777,7 @@ class WorkerIsolation(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(scratch.repo, "stray.txt")))
         self.assertEqual(self._lane_record(summary, "second")["left_out"], ["stray.txt"])
         self.assertIs((self._msp(summary).get("reconcile") or {}).get("fatal"), False)
-        self.assertEqual(completed.returncode, 8, "mitosis exit code" + tail(completed))
+        self.assertEqual(completed.returncode, 0, "mitosis exit code" + tail(completed))
 
     def an_outside_write_never_reaches_the_gate(self):
         scratch = self._scratch({TEST_FILE: EXACT_TEST})
