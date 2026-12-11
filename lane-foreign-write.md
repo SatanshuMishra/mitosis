@@ -1,6 +1,6 @@
 # lane-foreign-write: A Lane's write to a file its MSP's committed Lane owns lands on top instead of ending the build (D11)
 Status: active
-Updated: 2026-12-11T00:12:18.086Z
+Updated: 2026-12-11T06:07:14.957Z
 Next ids: c4 D6 R1 S1
 
 ## Goal
@@ -19,7 +19,7 @@ The run rests in awaiting-merge with SatanshuMishra/mitosis#68 (mitosis/kept-wri
 
 ## Next step
 
-The owner merges SatanshuMishra/mitosis#68; then send pipeline drive event --name merged for lane-foreign-write and wait for the FEATURE pull request.
+The drive entered post-merge and runs it next.
 
 ## Decisions in force
 
