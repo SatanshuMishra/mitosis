@@ -11,6 +11,7 @@ sys.path.insert(0, ROOT)
 import core
 
 RELEASED = (0, 26, 0)
+FOREIGN_WRITE_RELEASE = "0.26.1"
 
 
 def read_text(relative):
@@ -73,8 +74,9 @@ class Docs(unittest.TestCase):
         self.assertEqual(
             json.loads(read_text(os.path.join(".claude-plugin", "plugin.json")))["version"], version
         )
-        section = " ".join(release_section(read_text("CHANGELOG.md"), version).split())
-        self.assertTrue(section, "CHANGELOG.md has no heading for %s" % version)
+        changelog = read_text("CHANGELOG.md")
+        self.assertTrue(release_section(changelog, version), "CHANGELOG.md has no heading for %s" % version)
+        section = " ".join(release_section(changelog, FOREIGN_WRITE_RELEASE).split())
         self.assertIn("foreign write", section)
         self.assertIn("no exit code", section)
 
