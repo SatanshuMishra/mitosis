@@ -518,12 +518,20 @@ for a folded check, nor what an earlier relock of the MSP, or of an MSP it
 merges, proved. A changed check that was not named is refused, and so is one
 the fix removed, one that holds an acceptance test of another MSP's Steps,
 and any change when no acceptance test of the MSP that the gate runs lives in
-a locked check. mitosis then proves again what a lock proves: every
-acceptance test of the MSP's Steps that lives in a locked check must fail on
-the MSP's base without the work, and every acceptance test of the MSP must
-pass at the head. A test that passes on the base is accepted only when it
+a locked check. mitosis then proves again what a lock proves: the acceptance
+tests the change reaches must fail on the MSP's base without the work, and
+must pass at the head. A test that passes on the base is accepted only when it
 passed there before the repair too, and one that cannot run there only when
 the check before the repair did not run and fail there.
+
+The change reaches only the tests held by the locked files that differ from
+the content last proved when every such file holds one, is written in Dart, Python, JavaScript or TypeScript (`.dart`,
+`.py`, `.js`, `.jsx`, `.cjs`, `.mjs`, `.ts` or `.tsx`), is not named
+`__init__` or `index`, and is named by no other source file with one of those
+suffixes, on the base or at the head. A relock then leaves the MSP's other
+acceptance tests to the caller. In every other case it runs every acceptance
+test in a locked check on the base and every acceptance test of the MSP at the
+head.
 
 The last line of standard output is one JSON object, the paths relocked and
 the reason for a refusal:
@@ -546,8 +554,8 @@ stands. An MSP stacked on another keeps the checks that MSP relocked.
 mitosis holds a folded check neither before nor after a relock, so
 there the relock is the proof and the record. A referee file a lock stage
 wrote, on a run built from folded items too, is relocked as a check its lock
-stage wrote, anchored at the lock commit. `docs/adr/0033` holds the
-reasons and what the proof cannot show.
+stage wrote, anchored at the lock commit. `docs/adr/0033` and
+`docs/adr/0039` hold the reasons and what the proof cannot show.
 
 ## The referee and the gate
 

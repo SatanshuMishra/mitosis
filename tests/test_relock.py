@@ -3,8 +3,10 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +53,12 @@ OTHER_CHECK = (
     "import unittest\n\nfrom calc import total\n\n\n"
     "class Total(unittest.TestCase):\n    def sums(self):\n        self.assertEqual(total([1, 2]), 3)\n"
 )
+
+VACUOUS_OTHER = (
+    "import unittest\n\n\nclass Total(unittest.TestCase):\n"
+    "    def sums(self):\n        self.assertTrue(True)\n"
+)
+
 OTHER_REPAIRED = OTHER_CHECK + "        self.assertEqual(total([]), 0)\n"
 CHARTER_LOCKED = {CHECK: LOCKED_CHECK, OTHER: OTHER_CHECK}
 HELPER = "tests/support.py"
@@ -526,6 +534,94 @@ class RelockCharterLockedChecks(RelockCase):
         self._refused(built, built.relock(HELPER), before, HELPER, "nothing proves")
 
 
+class RelockRunsWhatTheFixReaches(RelockCase):
+    def _ran(self, built, side):
+        folder = os.path.join(built.scratch.run_dir, "relock", "msp-0", side)
+        return sorted(name for name in os.listdir(folder) if name.endswith(".log"))
+
+    def a_repair_no_other_file_reads_runs_only_its_own_tests_on_both_sides(self):
+        built = Built(self)
+        built.commit({CHECK: REPAIRED_CHECK})
+        self._relocked(built, built.relock(CHECK))
+        self.assertEqual(self._ran(built, "base"), ["0-repaired.log"])
+        self.assertEqual(self._ran(built, "work"), ["0-with-work.log"])
+
+    def a_check_another_check_imports_from_runs_every_check(self):
+        importing = OTHER_CHECK.replace("import unittest\n", "import unittest\n\nimport test_calc\n", 1)
+        built = Built(self, locked={CHECK: LOCKED_CHECK, OTHER: importing})
+        built.commit({CHECK: REPAIRED_CHECK})
+        self._relocked(built, built.relock(CHECK))
+        self.assertEqual(self._ran(built, "base"), ["0-repaired.log", "1-repaired.log"])
+        self.assertEqual(self._ran(built, "work"), ["0-with-work.log", "1-with-work.log"])
+
+    def a_check_weakened_through_the_check_it_imports_is_refused(self):
+        importing = OTHER_CHECK.replace("from calc import total", "from test_calc import total")
+        shared = LOCKED_CHECK.replace("import add", "import add, total")
+        built = Built(self, locked={CHECK: shared, OTHER: importing})
+        before = built.lock_record()
+        lazy = LAZY_CHECK.replace("class Calc", "def total(values):\n    return sum(values)\n\n\nclass Calc")
+        built.commit({CHECK: lazy})
+        self._refused(built, built.relock(CHECK), before, "tests/test_total.py::Total.sums", "passes")
+
+
+    def a_check_put_back_to_weaker_content_beside_a_repair_is_refused(self):
+        built = Built(self, locked={CHECK: LOCKED_CHECK, OTHER: VACUOUS_OTHER})
+        built.commit({OTHER: OTHER_CHECK})
+        self._relocked(built, built.relock(OTHER), (OTHER,))
+        before = built.lock_record()
+        built.commit({OTHER: VACUOUS_OTHER, CHECK: REPAIRED_CHECK})
+        self._refused(built, built.relock(CHECK), before, "tests/test_total.py::Total.sums", "passes")
+
+
+class RelockReadsNoOtherFile(unittest.TestCase):
+    def _repository(self, files):
+        folder = tempfile.mkdtemp(prefix="mitosis-relock-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        for name, content in files.items():
+            lock_fixtures.put(os.path.join(folder, name), content)
+        run.git(["init", "-q"], folder)
+        run.git(["add", "-A"], folder)
+        return folder
+
+    def _alone(self, files, path):
+        folder = self._repository(files)
+        tree = run.git(["write-tree"], folder)
+        return run._read_by_no_other_file(folder, (tree,), path)
+
+    def only_a_check_whose_language_names_what_it_reads_and_no_source_names_is_alone(self):
+        for files, path, alone in (
+            ({"test/a_test.dart": "", "test/b_test.dart": "", "docs/spec.md": "test/a_test.dart"}, "test/a_test.dart", True),
+            ({"test/a_test.dart": "", "test/b_test.dart": "import 'a_test.dart';"}, "test/a_test.dart", False),
+            ({"src/a.test.ts": "", "src/b.test.js": "import './a.test'"}, "src/a.test.ts", False),
+            ({"tests/__init__.py": "", "tests/test_b.py": "import tests"}, "tests/__init__.py", False),
+            ({"calc_test.go": "", "total_test.go": ""}, "calc_test.go", False),
+        ):
+            with self.subTest(path=path, files=sorted(files)):
+                self.assertIs(self._alone(files, path), alone)
+
+    def a_reader_on_either_searched_commit_is_found(self):
+        folder = self._repository({"test/a_test.dart": "", "test/b_test.dart": ""})
+        quiet = run.git(["write-tree"], folder)
+        lock_fixtures.put(os.path.join(folder, "test/b_test.dart"), "import 'a_test.dart';")
+        run.git(["add", "-A"], folder)
+        reading = run.git(["write-tree"], folder)
+        for commits, alone in (((quiet, quiet), True), ((quiet, reading), False), ((reading, quiet), False)):
+            with self.subTest(commits=commits):
+                self.assertIs(run._read_by_no_other_file(folder, commits, "test/a_test.dart"), alone)
+
+    def a_changed_locked_file_that_holds_no_test_leaves_every_check_to_run(self):
+        folder = self._repository({"tests/conftest.py": "", CHECK: LOCKED_CHECK, OTHER: OTHER_CHECK})
+        checks = (PROPERTY, OTHER_PROPERTY)
+        tree = (run.git(["write-tree"], folder),)
+        self.assertEqual(run._checks_reached(folder, tree, (CHECK,), checks), (PROPERTY,))
+        for changed in (("tests/conftest.py",), ("tests/conftest.py", CHECK)):
+            with self.subTest(changed=changed):
+                self.assertEqual(run._checks_reached(folder, tree, changed, checks), checks)
+
+    def a_search_git_cannot_run_is_never_read_as_alone(self):
+        self.assertIs(run._read_by_no_other_file(HERE, ("absent-commit",), "tests/test_a.py"), False)
+
+
 class RelockStackedMsps(RelockCase):
     def a_consumer_ships_the_check_its_producer_relocked(self):
         built = Stacked(self)
@@ -859,6 +955,24 @@ def load_tests(loader, standard, pattern):
                 "a_locked_helper_that_lets_an_unchanged_check_pass_at_the_base_is_refused",
                 "a_repaired_locked_helper_relocks_on_the_checks_that_use_it",
                 "a_locked_file_changed_where_no_acceptance_test_can_prove_it_is_refused",
+            ),
+        ),
+        (
+            RelockRunsWhatTheFixReaches,
+            (
+                "a_repair_no_other_file_reads_runs_only_its_own_tests_on_both_sides",
+                "a_check_another_check_imports_from_runs_every_check",
+                "a_check_weakened_through_the_check_it_imports_is_refused",
+                "a_check_put_back_to_weaker_content_beside_a_repair_is_refused",
+            ),
+        ),
+        (
+            RelockReadsNoOtherFile,
+            (
+                "only_a_check_whose_language_names_what_it_reads_and_no_source_names_is_alone",
+                "a_reader_on_either_searched_commit_is_found",
+                "a_changed_locked_file_that_holds_no_test_leaves_every_check_to_run",
+                "a_search_git_cannot_run_is_never_read_as_alone",
             ),
         ),
         (

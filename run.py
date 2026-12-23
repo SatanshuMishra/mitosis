@@ -1,5 +1,6 @@
 import base64
 import collections
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -4653,23 +4654,18 @@ def _lock_folder(settings, entry):
     return os.path.join(settings["run_dir"], LOCK_DIR, "msp-%d" % entry["msp"])
 
 
-def _lock_judgement(plan, entry, settings, base, stored, probes):
+@contextlib.contextmanager
+def _one_checkout_runs(plan, settings, log_dir, targets):
     repo = settings["repo"]
     locked = tuple(plan.get("locked") or ())
     env = settings["env"]
-    without = {
-        **_expanded(repo, base, base),
-        **{path: (mode, oid, None) for path, (mode, oid) in stored.items()},
-    }
-    with_probe = _probe_target(without, probes)
-    log_dir = _lock_folder(settings, entry)
     os.makedirs(log_dir, exist_ok=True)
     _remove_gate_folders(log_dir)
     folder = tempfile.mkdtemp(prefix=GATE_FOLDER_PREFIX, dir=log_dir)
     try:
         confinement = isolation.gate_confinement(settings.get("sandbox"), log_dir, folder)
-        reset_gate_folder(repo, folder, without, (), locked)
-        top = frozenset(_parts(path)[0] for path in with_probe)
+        reset_gate_folder(repo, folder, targets[0], (), locked)
+        top = frozenset(_parts(path)[0] for target in targets for path in target)
         setup = settings["gate_setup"]
         kept = (
             _link_dependencies(repo, folder, top)
@@ -4688,6 +4684,22 @@ def _lock_judgement(plan, entry, settings, base, stored, probes):
                 confinement,
             )
 
+        yield accepted
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        isolation.release_gate(isolation.gate_folders(log_dir))
+
+
+def _lock_judgement(plan, entry, settings, base, stored, probes):
+    repo = settings["repo"]
+    without = {
+        **_expanded(repo, base, base),
+        **{path: (mode, oid, None) for path, (mode, oid) in stored.items()},
+    }
+    with_probe = _probe_target(without, probes)
+    with _one_checkout_runs(
+        plan, settings, _lock_folder(settings, entry), (without, with_probe)
+    ) as accepted:
         faults = ()
         passing = ()
         for position, check in enumerate(_locked_checks(plan, entry["slice"])):
@@ -4702,9 +4714,6 @@ def _lock_judgement(plan, entry, settings, base, stored, probes):
             faults + tuple(PASSES_WITHOUT_BUILD % _named_check(check) for check in unproven),
             tuple(check for check in passing if check not in unproven),
         )
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-        isolation.release_gate(isolation.gate_folders(log_dir))
 
 
 def _removed(path):
@@ -5429,6 +5438,10 @@ RELOCK_WROTE_REFEREE = "an acceptance run of the relock wrote %s, which the refe
 
 RELOCK_UNRUN = "mitosis could not run the repaired checks: %s"
 
+UNREACHED_CHECK = "it reads no locked check the fix changed"
+
+GREP_FOUND_NOTHING = 1
+
 PROVEN_OUTCOMES = ("pass", "not-applicable")
 
 
@@ -5615,6 +5628,43 @@ def _unprovable(plan, msp, changed, checks):
     return None
 
 
+NAMING_LANGUAGES = (".cjs", ".dart", ".js", ".jsx", ".mjs", ".py", ".ts", ".tsx")
+
+MODULES_NAMED_BY_FOLDER = ("__init__", "index")
+
+
+def _read_by_no_other_file(tree, commits, path):
+    stem, suffix = os.path.splitext(path.rpartition("/")[2])
+    if suffix not in NAMING_LANGUAGES or stem in MODULES_NAMED_BY_FOLDER:
+        return False
+    sources = tuple("*" + language for language in NAMING_LANGUAGES)
+    named = ["grep", "-q", "-a", "-i", "-w", "-F", "-e", stem, *commits, "--", *sources]
+    searched = git_run([*named, ":(exclude,literal)" + path], tree, env=PINNED_GIT)
+    return searched.returncode == GREP_FOUND_NOTHING
+
+
+def _checks_reached(tree, commits, changed, checks):
+    own = tuple(check for check in checks if _norm(check["file"]) in changed)
+    holding = frozenset(_norm(check["file"]) for check in own)
+    alone = holding == frozenset(changed) and all(
+        _read_by_no_other_file(tree, commits, path) for path in changed
+    )
+    return own if alone else checks
+
+
+def _unreached_classes(plan, msp, reached):
+    ran = frozenset(property_key(check["file"], check["test"]) for check in reached)
+    named = frozenset(
+        property_key(entry["file"], entry["test"])
+        for entry in msp_properties(plan, msp)
+        if entry["file"] is not None
+    )
+    return tuple(
+        {"test": test, "class": "not-applicable", "reason": UNREACHED_CHECK}
+        for test in sorted(named - ran)
+    )
+
+
 def _over_base(base_tree, entries):
     return {**base_tree, **{path: (mode, oid, None) for path, (mode, oid) in entries.items()}}
 
@@ -5628,37 +5678,10 @@ def _base_verdict(named, repaired, held):
 
 
 def _base_fault(plan, msp, base, settings, repaired, held, checks):
-    repo = settings["repo"]
-    locked = tuple(plan.get("locked") or ())
-    env = settings["env"]
-    base_tree = _expanded(repo, base, base)
+    base_tree = _expanded(settings["repo"], base, base)
     with_repair, with_held = _over_base(base_tree, repaired), _over_base(base_tree, held)
     log_dir = os.path.join(settings["run_dir"], RELOCK_DIR, "msp-%d" % msp, "base")
-    os.makedirs(log_dir, exist_ok=True)
-    _remove_gate_folders(log_dir)
-    folder = tempfile.mkdtemp(prefix=GATE_FOLDER_PREFIX, dir=log_dir)
-    try:
-        confinement = isolation.gate_confinement(settings.get("sandbox"), log_dir, folder)
-        reset_gate_folder(repo, folder, with_repair, (), locked)
-        top = frozenset(_parts(path)[0] for path in {**with_repair, **with_held})
-        setup = settings["gate_setup"]
-        kept = (
-            _link_dependencies(repo, folder, top)
-            if setup is None
-            else _gate_setup(setup, folder, top, log_dir, env, confinement)
-        )
-
-        def accepted(position, check, target, name):
-            reset_gate_folder(repo, folder, target, kept, locked)
-            return run_acceptance(
-                settings["acceptance_command"],
-                folder,
-                check,
-                os.path.join(log_dir, "%d-%s.log" % (position, name)),
-                env,
-                confinement,
-            )
-
+    with _one_checkout_runs(plan, settings, log_dir, (with_repair, with_held)) as accepted:
         for position, check in enumerate(checks):
             code = accepted(position, check, with_repair, "repaired")
             if code == ACCEPTANCE_FAILURE_EXIT:
@@ -5668,10 +5691,7 @@ def _base_fault(plan, msp, base, settings, repaired, held, checks):
             )
             if fault is not None:
                 return fault
-        return None
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-        isolation.release_gate(isolation.gate_folders(log_dir))
+    return None
 
 
 def _work_fault(plan, state, msp, tree, head, base, settings):
@@ -5712,12 +5732,17 @@ def _sentence(text):
     return " ".join(str(text).split())
 
 
-def _unproved(plan, state, msp, tree, head, base, settings, repaired, held, checks):
+def _unproved(plan, state, msp, tree, head, base, settings, repaired, held, checks, differing):
     try:
-        fault = _base_fault(plan, msp, base, settings, repaired, held, checks)
+        reached = _checks_reached(tree["path"], (base, head), differing, checks)
+        fault = _base_fault(plan, msp, base, settings, repaired, held, reached)
         if fault is not None:
             return fault
-        return _work_fault(plan, state, msp, tree, head, base, settings)
+        unreached = () if reached == checks else _unreached_classes(plan, msp, reached)
+        classes = (*unreached, *settings["gate_classes"])
+        return _work_fault(
+            plan, state, msp, tree, head, base, {**settings, "gate_classes": classes}
+        )
     except (OSError, GitError, GateSetupError, subprocess.SubprocessError) as error:
         raise RelockUnusable(RELOCK_UNRUN % _sentence(error))
 
@@ -5781,6 +5806,9 @@ def _relocked(plan, state, settings, label, repairable, authored):
                 if _last_proved(proved[path]) is not None
             },
             checks,
+            tuple(
+                path for path in locked if current.get(path) != _last_proved(proved[path])
+            ),
         )
     )
     if refusal is not None:
