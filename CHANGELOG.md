@@ -3,6 +3,20 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.27.0 - 2026-12-23
+
+- A relock runs only the acceptance tests held by the locked files that differ
+  from the content last proved, on the base and at the head, when each of those
+  files holds an acceptance test of the MSP, is Dart, Python, JavaScript or
+  TypeScript, is not `__init__` or `index`, and is named by no other source
+  file on the base or at the head. In every other case it runs every test, as
+  before.
+- The MSP's other acceptance tests are left to the caller at the head it
+  ships: a relock no longer refuses because a test the change does not reach
+  fails there.
+- The flags, the reply, the exit codes and the lock record are unchanged.
+  `docs/adr/0039` holds the reasons and the dependencies the search cannot see.
+
 ## 0.26.1 - 2026-12-10
 
 - A foreign write, a Lane's change to a file another Lane of its MSP owns and

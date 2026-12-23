@@ -10,6 +10,8 @@ sys.path.insert(0, ROOT)
 
 import core
 
+REFEREE_LOCK_RELEASE = "0.26.0"
+
 
 def collapsed(name):
     with open(os.path.join(ROOT, name), encoding="utf-8") as handle:
@@ -36,8 +38,11 @@ class Docs(unittest.TestCase):
             self.assertEqual(json.load(handle)["version"], version)
         with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as handle:
             lines = handle.read().splitlines()
-        heads = [index for index, line in enumerate(lines) if line.startswith("## %s" % version)]
-        self.assertTrue(heads, "CHANGELOG.md has no heading for %s" % version)
+        self.assertTrue(
+            [line for line in lines if line.startswith("## %s" % version)],
+            "CHANGELOG.md has no heading for %s" % version,
+        )
+        heads = [index for index, line in enumerate(lines) if line.startswith("## %s" % REFEREE_LOCK_RELEASE)]
         rest = lines[heads[0] + 1:]
         following = next((index for index, line in enumerate(rest) if line.startswith("## ")), len(rest))
         entry = "\n".join(lines[heads[0]:heads[0] + 1 + following])
