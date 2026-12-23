@@ -140,6 +140,7 @@ PLACEHOLDER_HELP = {
     "decompose": " ".join("{%s}" % key for key in DECOMPOSE_PLACEHOLDERS),
     "acceptance": "{file} {test} {worktree}",
     "gate-setup": "{worktree}",
+    "reach": " ".join("{%s}" % key for key in run.TEMPLATE_PLACEHOLDERS["reach"]),
     "pull-request": "{branch} {base} {title} {body} {worktree} {msp} {remote}",
 }
 
@@ -151,6 +152,7 @@ STAGE_FLAG_NAMES = (
     "--structure-samples",
     "--pick",
     "--revise",
+    "--reach-command",
     "--proven-head",
     "--relock",
     "--repairable",
@@ -332,6 +334,15 @@ FLAG_SPECS = {
         "folder from the repository root; only what it writes at new top-level names survives "
         "each run's reset; a non-zero exit holds the MSP back "
         "gate-failed" % PLACEHOLDER_HELP["gate-setup"],
+    },
+    "--reach-command": {
+        "metavar": "TEMPLATE",
+        "help": "runs the existing tests an MSP's change reaches, once per MSP after its gate "
+        "passes, in a clean checkout of the finished head; placeholders %s; {base} is the commit "
+        "the change is measured from; exit 0 when no existing test the change reaches fails at "
+        "the head that passes on the base, exit %d when one does, with its name in the output, "
+        "which holds the MSP back gate-failed, and any other exit when nothing could be judged, "
+        "which never holds the MSP" % (PLACEHOLDER_HELP["reach"], run.REACH_FAILURE_EXIT),
     },
     "--gate-classes": {
         "metavar": "PATH",
@@ -789,6 +800,7 @@ TEMPLATE_FLAGS = {
     "decompose": "--decompose-command",
     "acceptance": "--acceptance-command",
     "gate-setup": "--gate-setup",
+    "reach": "--reach-command",
     "pull-request": "--pr-command",
 }
 
@@ -831,6 +843,7 @@ def check_templates(args):
         ("decompose", args.decompose_command),
         ("acceptance", args.acceptance_command),
         ("gate-setup", args.gate_setup),
+        ("reach", args.reach_command),
         ("pull-request", args.pr_command),
     ):
         if template is None:
@@ -2468,6 +2481,7 @@ def execute(args, plan, models, run_dir, repo, root, base=None):
             env=recorder_of(args).env,
             trajectory=args.trajectory,
             gate_setup=args.gate_setup,
+            reach_command=args.reach_command,
             base_commit=base,
             worker_sandbox=args.worker_sandbox,
             worker_writes=tuple(args.worker_write),

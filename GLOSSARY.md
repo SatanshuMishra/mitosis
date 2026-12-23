@@ -119,12 +119,20 @@ _Avoid_: gate tree, normalized worktree
 A Lane's change to a file another Lane of its MSP owns that lands after that Lane's commit; mitosis keeps it in its own commit on top, judges it at the gate as the branch holds it and names it in the result and the pull request.
 _Avoid_: stray write, cross-Lane write, sibling write
 
+**Reached test**:
+A test the project already had that an MSP's change can affect, as the caller's reach command decides; the command runs once at the MSP's finished head, and one that fails there and passes on the base gets one repair by the Lane that landed last, then holds the MSP back.
+_Avoid_: affected test, regression suite
+
+**Repair**:
+One more turn of the Worker session that built the Lane, told which test failed and its output, in a clone that holds every Lane's landed work; a new session takes it only when that one cannot answer.
+_Avoid_: retry, fix round
+
 **Ignored file**:
 A file in the Worker's worktree that the MSP's commit does not carry; it never reaches the gate, is listed in the MSP's `ignored` list and is never restored.
 _Avoid_: stray, uncommitted write
 
 **Held-back MSP**:
-An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
+An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or with an existing test its change reaches failing after its repair, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
 
 **Parked Lane**:
 A Lane whose Worker stopped at a usage limit, or that was not dispatched after one, recorded parked-limit so a resume runs it.

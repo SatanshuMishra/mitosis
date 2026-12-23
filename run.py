@@ -614,6 +614,7 @@ TEMPLATE_PLACEHOLDERS = {
     "decompose": ("prompt", "model", "document", "session_id"),
     "acceptance": ("file", "test", "worktree"),
     "gate-setup": ("worktree",),
+    "reach": ("worktree", "base", "msp", "run_dir"),
     "pull-request": ("branch", "base", "title", "body", "worktree", "msp", "remote"),
 }
 
@@ -960,6 +961,77 @@ def msp_hook_refusal(tree, base, head, log_dir, env=None, sandbox=None):
     if code == 0:
         return None
     return (_read_tail(err) or _read_tail(out)).strip() or "exit %d" % code
+
+
+REACH_FAILURE_EXIT = 1
+
+REACH_LOGS = ("reach.out", "reach.err")
+
+REACHED_TESTS_FAILED = (
+    "existing tests the change reaches failed against the finished work, so %s was committed and "
+    "not pushed: %s"
+)
+
+REACH_JUDGED_NOTHING = ", so nothing judged the existing tests the change reaches"
+
+REACH_EXITED = "the reach command exited %d" + REACH_JUDGED_NOTHING
+
+REACH_UNRUN = "the reach command could not run (%s)" + REACH_JUDGED_NOTHING
+
+Reached = collections.namedtuple("Reached", ("exit", "out", "err", "error"))
+
+
+def _reach_exit(folder, base, head, tree, command, log_dir, logs, values, env, repo, sandbox, setup):
+    git([*HOOKS_OFF, "worktree", "add", "-q", "--detach", folder, head], tree)
+    top = frozenset(os.listdir(folder))
+    confinement = isolation.gate_confinement(sandbox, log_dir, folder)
+    kept = _git_kept_environ(env)
+    if setup is None:
+        _link_dependencies(repo, folder, top)
+    else:
+        _gate_setup(setup, folder, top, log_dir, kept, confinement)
+    argv = build_argv(command, {**values, "worktree": folder, "base": base})
+    return run_command(argv, folder, *logs, kept, confinement)
+
+
+def msp_reach(
+    tree, base, head, command, log_dir, values, env=None, repo=None, sandbox=None, setup=None
+):
+    if command is None or head == base:
+        return None
+    os.makedirs(log_dir, exist_ok=True)
+    _remove_gate_folders(log_dir)
+    folder = tempfile.mkdtemp(prefix=GATE_FOLDER_PREFIX, dir=os.path.abspath(log_dir))
+    logs = tuple(os.path.join(log_dir, name) for name in REACH_LOGS)
+    try:
+        code = _reach_exit(
+            folder, base, head, tree, command, log_dir, logs, values, env, repo, sandbox, setup
+        )
+        return Reached(code, *logs, None)
+    except (GitError, GateSetupError, OSError) as error:
+        return Reached(None, *logs, str(error))
+    finally:
+        git_run(["worktree", "remove", "--force", folder], tree)
+        shutil.rmtree(folder, ignore_errors=True)
+        isolation.release_gate(isolation.gate_folders(log_dir))
+
+
+def _reach_output(reached):
+    tails = tuple(_read_tail(path).strip() for path in (reached.out, reached.err))
+    return "\n".join(text for text in tails if text) or "<no output>"
+
+
+def _reach_outcome(reached, branch):
+    if reached is None or reached.exit == 0:
+        return None, ()
+    if reached.exit is None:
+        return None, (REACH_UNRUN % reached.error,)
+    if reached.exit != REACH_FAILURE_EXIT:
+        return None, (REACH_EXITED % reached.exit,)
+    return {
+        "state": MSP_GATE_FAILED,
+        "reason": REACHED_TESTS_FAILED % (branch, _reach_output(reached)),
+    }, ()
 
 
 UNATTENDED = "HARNESS_UNATTENDED"
@@ -3572,10 +3644,12 @@ def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
 
 
 def gate_inputs(settings, replayed):
+    reach = settings.get("reach_command")
     named = {
         "acceptance_command": settings["acceptance_command"],
         "gate_setup": settings.get("gate_setup"),
         "replayed": replayed,
+        **({} if reach is None else {"reach_command": reach}),
     }
     return hashlib.sha256(json.dumps(named, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -3664,40 +3738,80 @@ def _repair_note(settings, msp, failing, left_out):
     return "".join((*asked, left_out, REPAIR_WAY_OUT, *shown)) if asked else ""
 
 
-def _repaired_lane(plan, lane, tree, settings, note):
-    run_dir, worker = settings["run_dir"], settings["worker"]
-    folders = isolation.lane_folders(run_dir, lane)
-    session = core.new_session_id()
+CONTINUED_REPAIR = (
+    "mitosis judged the finished build of this Lane's MSP, and your clone now holds every Lane's "
+    "landed work."
+)
+
+
+def _repair_clone(tree, folders, settings):
+    start = isolation.cut_clone(tree, folders)
+    seeding = _seeding(settings.get("seeds"), folders["clone"])
+    confinement = isolation.worker_confinement(folders, settings.get("sandbox"), settings.get("env"))
+    return {"clone": folders["clone"], "start": start, **_seed_fields(seeding)}, confinement
+
+
+def _repair_call(plan, lane, tree, settings, values, argv, session, stem):
+    worker = settings["worker"]
+    folders = isolation.lane_folders(settings["run_dir"], lane)
     started = now()
-    values = _worker_values(
-        plan, lane, {**tree, "path": folders["clone"]}, worker["models"], run_dir, session, worker["template"]
-    )
-    argv = build_argv(worker["command"], _with_note(values, note))
     try:
-        start = isolation.cut_clone(tree, folders)
-        seeding = _seeding(settings.get("seeds"), folders["clone"])
-        confinement = isolation.worker_confinement(folders, settings.get("sandbox"), settings.get("env"))
+        cut, confinement = _repair_clone(tree, folders, settings)
     except (GitError, OSError) as error:
         return lane_record(lane, tree["msp"], "failed", reason="mitosis could not repair the Lane: %s" % error)
     called = worker_call(
         argv,
         {"template": settings["reask_command"], "values": reask_values(values)},
         folders["clone"],
-        call_files(os.path.join(run_dir, "lanes"), "%d.%s" % (lane, REPAIR_STEM)),
+        call_files(os.path.join(settings["run_dir"], "lanes"), stem),
         _lane_environ(plan, lane, tree["branch"], settings.get("env")),
         confinement,
     )
-    judged = {
-        **_verdict(lane, tree, started, [], called, core.carried_session(argv, session), worker["max_output"]),
-        "clone": folders["clone"],
-        "start": start,
-        **_seed_fields(seeding),
-    }
+    return {**_verdict(lane, tree, started, [], called, session, worker["max_output"]), **cut}
+
+
+def _repair_values(plan, lane, tree, settings, session):
+    worker, run_dir = settings["worker"], settings["run_dir"]
+    clone = isolation.lane_folders(run_dir, lane)["clone"]
+    return _worker_values(
+        plan, lane, {**tree, "path": clone}, worker["models"], run_dir, session, worker["template"]
+    )
+
+
+def _continued_repair(plan, lane, tree, settings, note, session, stem):
+    values = _repair_values(plan, lane, tree, settings, session)
+    argv = build_argv(
+        settings["reask_command"], {**reask_values(values), "prompt": CONTINUED_REPAIR + note}
+    )
+    return _repair_call(plan, lane, tree, settings, values, argv, session, stem)
+
+
+def _new_repair(plan, lane, tree, settings, note, stem):
+    session = core.new_session_id()
+    values = _repair_values(plan, lane, tree, settings, session)
+    argv = build_argv(settings["worker"]["command"], _with_note(values, note))
+    return _repair_call(
+        plan, lane, tree, settings, values, argv, core.carried_session(argv, session), stem
+    )
+
+
+def _repair_reply(plan, lane, tree, settings, note, built):
+    stem = "%d.%s" % (lane, REPAIR_STEM)
+    if not settings.get("reask_command") or not _answered_ok(built):
+        return _new_repair(plan, lane, tree, settings, note, stem)
+    continued = _continued_repair(plan, lane, tree, settings, note, built["session_id"], stem)
+    if continued["state"] != "failed":
+        return continued
+    return _new_repair(plan, lane, tree, settings, note, _attempt_stem(stem, True))
+
+
+def _repaired_lane(plan, lane, tree, settings, note, built):
+    judged = _repair_reply(plan, lane, tree, settings, note, built)
     if judged["state"] != "ok":
         return judged
-    landed = _landed(plan, lane, tree, judged, run_dir, worker["header"])
+    landed = _landed(plan, lane, tree, judged, settings["run_dir"], settings["worker"]["header"])
     if landed["state"] == "ok":
-        isolation.discard_landed_folders(folders)
+        isolation.discard_landed_folders(isolation.lane_folders(settings["run_dir"], lane))
     return landed
 
 
@@ -3753,15 +3867,7 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
     }
 
 
-def _repair_lanes(plan, msp, tree, state, settings, gated):
-    lanes = state["lanes"]
-    outcomes = ()
-    for lane, failing in sorted(_failing_by_lane(plan, gated["gate"]).items()):
-        note = _repair_note(settings, msp, failing, _left_out_note(tree, lanes.get(str(lane))))
-        record = _repaired_lane(plan, lane, tree, settings, note)
-        outcomes = outcomes + ((lane, record),)
-        if record["state"] == "ok":
-            lanes = _with_repair(plan, msp, tree, lanes, lane, record)
+def _repair_result(state, lanes, outcomes):
     return {
         "state": {**state, "lanes": lanes},
         "landed": any(record["state"] == "ok" for _, record in outcomes),
@@ -3773,6 +3879,85 @@ def _repair_lanes(plan, msp, tree, state, settings, gated):
             for lane, record in outcomes
             if record["state"] == "failed"
         ),
+    }
+
+
+def _repair_lanes(plan, msp, tree, state, settings, gated):
+    lanes = state["lanes"]
+    outcomes = ()
+    for lane, failing in sorted(_failing_by_lane(plan, gated["gate"]).items()):
+        note = _repair_note(settings, msp, failing, _left_out_note(tree, lanes.get(str(lane))))
+        record = _repaired_lane(plan, lane, tree, settings, note, lanes.get(str(lane)) or {})
+        outcomes = outcomes + ((lane, record),)
+        if record["state"] == "ok":
+            lanes = _with_repair(plan, msp, tree, lanes, lane, record)
+    return _repair_result(state, lanes, outcomes)
+
+
+REACH_NOTE = (
+    "\n\nThe finished build of the MSP fails existing tests its change reaches, run the project's "
+    "own way. Make them pass in this clone. Where a failing test asserts behaviour the charter's "
+    "spec changes on purpose, change that test to assert the new behaviour, even outside the "
+    "write-set, name it in files_changed and in your notes, and change nothing else any test "
+    "asserts. Never write a snapshot, baseline, golden, allowlist or skip list; when only such a "
+    "file can make a test pass, name the test and the file in your notes and leave both as they "
+    "are. Run the failing tests the output names, by name, before you reply."
+)
+
+REACH_OTHERS_NOTE = "\n\nLeave these test files alone, because the Steps of other MSPs list them: %s."
+
+REACH_OUTPUT = "\n\nThe end of that run's output, whole in %s and %s:\n%s"
+
+
+def _last_landed_lane(plan, msp, lanes):
+    landed = tuple(
+        (lanes[str(index)].get("finished") or "", index)
+        for index in _lane_indexes(plan, msp)
+        if (lanes.get(str(index)) or {}).get("state") == "ok"
+    )
+    return max(landed)[1]
+
+
+def _test_files_of_others(plan, msp):
+    steps = _steps_by_name(plan)
+    listed = {
+        index: frozenset(
+            _norm(path) for name in entry["steps"] for path in core._acceptance_files(steps[name])
+        )
+        for index, entry in enumerate(plan["msps"])
+    }
+    return sorted(frozenset().union(*listed.values()) - listed[msp])
+
+
+def _reach_note(plan, msp, reached):
+    others = _test_files_of_others(plan, msp)
+    shown = REACH_OUTPUT % (
+        os.path.abspath(reached.out),
+        os.path.abspath(reached.err),
+        _reach_output(reached),
+    )
+    left_alone = REACH_OTHERS_NOTE % ", ".join(others) if others else ""
+    return "".join((REACH_NOTE, left_alone, shown, REPAIR_WAY_OUT))
+
+
+def _repair_reached(plan, msp, tree, state, settings, reached, lane):
+    lanes = state["lanes"]
+    note = _reach_note(plan, msp, reached)
+    record = _repaired_lane(plan, lane, tree, settings, note, lanes[str(lane)])
+    repaired = _with_repair(plan, msp, tree, lanes, lane, record) if record["state"] == "ok" else lanes
+    return _repair_result(state, repaired, ((lane, record),))
+
+
+def _repairs(plan, msp, tree, state, settings, gated, reached):
+    first = _repair_lanes(plan, msp, tree, state, settings, gated)
+    if reached is None or first["parked"] is not None:
+        return first
+    lane = _last_landed_lane(plan, msp, state["lanes"])
+    second = _repair_reached(plan, msp, tree, first["state"], settings, reached, lane)
+    return {
+        **second,
+        "landed": first["landed"] or second["landed"],
+        "failed": (*first["failed"], *second["failed"]),
     }
 
 
@@ -4140,7 +4325,13 @@ def _unlocked_hold(plan, msp, state, branch):
     }
 
 
-def _held_back(gated, branch, hook_refusal=None, unlocked=None):
+def _both_holds(unlocked, reach_hold):
+    if unlocked is None or reach_hold is None:
+        return unlocked or reach_hold
+    return {**unlocked, "reason": "%s; %s" % (unlocked["reason"], reach_hold["reason"])}
+
+
+def _held_back(gated, branch, hook_refusal=None, unlocked=None, reach_hold=None):
     if gated["gate"] is None:
         return {"state": MSP_GATE_FAILED, "reason": GATE_UNRUN % (branch, gated["gate_error"])}
     if hook_refusal is not None:
@@ -4151,7 +4342,7 @@ def _held_back(gated, branch, hook_refusal=None, unlocked=None):
         }
     failing = failing_properties(gated["gate"])
     if not failing:
-        return unlocked
+        return _both_holds(unlocked, reach_hold)
     return {
         "state": MSP_GATE_FAILED,
         "reason": "%s failed against the finished work, so %s was committed and not pushed"
@@ -4196,6 +4387,28 @@ def _telling(run_dir, state, msp, told):
 def _pushed_ship(record):
     shipped = record.get("ship") or {}
     return shipped if shipped.get("pushed") else None
+
+
+def _reach_stage(plan, msp, tree, settings, head):
+    run_dir = settings["run_dir"]
+    return msp_reach(
+        tree["path"],
+        settings["base_commit"],
+        head,
+        settings.get("reach_command"),
+        os.path.join(run_dir, "gate", "reach-msp-%d" % msp),
+        {"msp": _label(plan, msp), "run_dir": run_dir},
+        settings.get("env"),
+        settings.get("repo"),
+        settings.get("sandbox"),
+        settings.get("gate_setup"),
+    )
+
+
+def _told_before(record):
+    return tuple(
+        sentence for sentence in record.get(REPAIR_KEY) or () if not sentence.endswith(REACH_JUDGED_NOTHING)
+    )
 
 
 def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, pushed_before=None):
@@ -4326,17 +4539,34 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, p
         if judged_now and gated["gate"] is not None
         else None
     )
+    reached = (
+        _reach_stage(plan, msp, tree, settings, head)
+        if judged_now
+        and gated["gate"] is not None
+        and refused is None
+        and not failing_properties(gated["gate"])
+        else None
+    )
+    reach_hold, unjudged_reach = _reach_outcome(reached, tree["branch"])
     held_back = (
-        _held_back(gated, tree["branch"], refused, _unlocked_hold(plan, msp, state, tree["branch"]))
+        _held_back(
+            gated,
+            tree["branch"],
+            refused,
+            _unlocked_hold(plan, msp, state, tree["branch"]),
+            reach_hold,
+        )
         if judged_now
         else None
     )
     unrunnable = judged_now and refused is None and bool(unrunnable_properties(gated["gate"]))
-    told = tuple(prior.get(REPAIR_KEY) or ()) if recorded_gate is not None else ()
+    told = _told_before(prior) if recorded_gate is not None else ()
     if held_back is not None or unrunnable:
         owed = recorded_gate is None or prior.get("state") != MSP_GATE_FAILED
         repair = (
-            _repair_lanes(plan, msp, tree, state, settings, gated)
+            _repairs(
+                plan, msp, tree, state, settings, gated, reached if reach_hold is not None else None
+            )
             if repairable and refused is None and owed
             else NO_REPAIR
         )
@@ -4367,6 +4597,7 @@ def _finish_msp(plan, msp, trees, producers, state, settings, repairable=True, p
                 msp,
                 repair["failed"],
             )
+    told = (*told, *unjudged_reach)
     if held_back is not None:
         return write_state(
             run_dir,
@@ -4861,7 +5092,7 @@ LOCK_REFUSED_NOTE = (
 SEED_FIELDS = ("seeded", "seed_skipped", "seed_seconds")
 
 
-def _refused_after_reply(record):
+def _answered_ok(record):
     return bool(record.get("session_id")) and (record.get("returned") or {}).get("status") == "ok"
 
 
@@ -4900,9 +5131,9 @@ def _msp_lock(plan, entry, settings, command, models, sandbox, base):
     first = _lock_attempt(plan, entry, settings, command, models, sandbox, base)
     if first["state"] != "failed":
         return first
-    if settings.get("reask_command") and _refused_after_reply(first):
+    if settings.get("reask_command") and _answered_ok(first):
         continued = _continued_lock(plan, entry, settings, models, sandbox, base, first)
-        if continued["state"] != "failed" or _refused_after_reply(continued):
+        if continued["state"] != "failed" or _answered_ok(continued):
             return continued
     return _lock_attempt(
         plan, entry, settings, command, models, sandbox, base, RETRY_NOTE % first["reason"]
@@ -5163,6 +5394,7 @@ def execute(
     reask_command=None,
     prompt_template=None,
     max_output=MAX_OUTPUT,
+    reach_command=None,
 ):
     prior = prior_state(run_dir, plan, resume)
     header = carried_header(header, prior)
@@ -5173,6 +5405,8 @@ def execute(
         check_template("pull-request", pr_command)
     if gate_setup is not None:
         check_template("gate-setup", gate_setup)
+    if reach_command is not None:
+        check_template("reach", reach_command)
     checked_writes = isolation.refuse_overlapping_writes(run_dir, worker_writes, repo, trees_root)
     if not no_push and header is None:
         raise ConfigError(
@@ -5212,6 +5446,7 @@ def execute(
         "env": env,
         "trajectory": trajectory,
         "gate_setup": gate_setup,
+        "reach_command": reach_command,
         "gate_classes": tuple(gate_classes or ()),
         "sandbox": sandbox,
         "at_once": max(1, int(concurrency)),

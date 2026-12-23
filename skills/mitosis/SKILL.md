@@ -31,9 +31,8 @@ Do not reach for it when:
   the Lane count before anything spawns.
 - The result must land in the current working tree. Workers build from
   `--feature-branch` and never see uncommitted work. Commit first.
-- The work needs the whole test suite or a merge to be verified. mitosis runs
-  one acceptance property at a time and never merges; continuous integration
-  on the pull request does the rest.
+- Proof needs the whole test suite or a merge; continuous integration on the
+  pull request does that.
 
 ## What the caller supplies
 
@@ -46,6 +45,7 @@ argument and no shell reinterprets them.
 |---|---|---|
 | `--dispatch-command` | one Worker session per Lane, in its own clone | listed under --help |
 | `--acceptance-command` | one acceptance property, in a worktree | file, test, worktree |
+| `--reach-command` | existing tests an MSP's change reaches, after its gate; exit 1 holds it | worktree, base, msp, run_dir |
 | `--pr-command` | one pull request per MSP; optional, refused with `--no-push` | listed under --help |
 | `--render-command` | render --fields, per MSP at start and ship | none |
 | `--pr-type` `--pr-scope` `--pr-subject` `--pr-why` `--pr-impact` `--pr-blast-radius` | nothing; they are facts handed to render | none |
@@ -68,8 +68,8 @@ the clone, referee and return lines. `--prompt-template` replaces a build
 Lane's brief after its Lane line, filling cluster, spec, tier and contract.
 `--no-briefs` drops the briefs, only with `--plan-only`; else exit 2.
 
-Tiers are labels; with `{model}` in the template, map every tier the plan
-assigns, or mitosis refuses to start:
+Tiers are labels; with `{model}` in the template, map every
+tier used, or mitosis exits 3:
 
 ```
 --tier-model top=claude-opus-5 --tier-model cheap=claude-sonnet-5

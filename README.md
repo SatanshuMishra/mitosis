@@ -76,7 +76,8 @@ mitosis does not merge. Merging is a judgment call — review passed, CI green,
 blast radius acceptable — and that judgment stays with a human.
 
 mitosis does not run the full test suite; continuous integration does that, on
-the pull request it opens. It does not name a model, hold an API key, or link
+the pull request it opens. With `--reach-command` it runs the existing tests
+an MSP's change reaches before that MSP ships. It does not name a model, hold an API key, or link
 an SDK — every model invocation is a subprocess spawned from a command
 template the caller supplies. And it does not judge a document's quality: it
 reports how cleanly a document decomposed, and never refuses one.
@@ -203,6 +204,7 @@ property:
 | `--no-run-dir` | keeps the plan, state, logs and clones in a private temp folder removed before mitosis exits, whether the run shipped, failed or was refused; `--run-dir` is ignored, `--resume` starts from nothing, each Worker's standard output is printed before the report, and the result line carries no run directory; the branches and worktrees stay, at `--worktree-root` or where a run of the same input keeps them |
 | `--worker-sandbox` | runs every Worker under sandbox-exec, refusing file writes outside its clone, a private temp folder, its session transcript folder, /dev/null, /dev/tty, /dev/fd and each `--worker-write` path, and refusing a signal to any process outside its own sandbox; it also runs the gate's setup and acceptance runs and the lock stage's checks under sandbox-exec, refusing writes outside their clean checkout, a private temp folder and each `--worker-write` path, so a `--gate-setup` that needs another writable path names it with `--worker-write`; a host without sandbox-exec refuses the run with exit 3 before any Worker starts |
 | `--worker-write PATH` | one more path a sandboxed Worker, gate run or lock-stage check may write under; repeatable; a path that is, holds or lies inside the run directory, the repository or its git directory refuses the run with exit 3 |
+| `--reach-command TEMPLATE` | runs the existing tests an MSP's change reaches, once per MSP after its gate passes, in a clean checkout of the finished head; the placeholders are `{worktree}`, `{base}`, `{msp}` and `{run_dir}`; exit 1 holds the MSP back as `gate-failed`, and an exit other than 0 and 1 judges nothing and never holds it |
 | `--gate-classes PATH` | a JSON list of `{test, class, reason}` objects classing a property `not-applicable`, covered-elsewhere or `removed`, judged without a run and kept out of the plan id |
 
 ## Model replies and owned hand-offs
@@ -594,6 +596,11 @@ is committed on its branch and never pushed. A property the acceptance command
 cannot run with the work present, exiting with neither 0 nor 1, gets the same
 one repair, told that the command is given the test file and the test's name
 separately; when it still cannot run, its MSP ships with it `inconclusive`.
+A repair continues the Worker session that built the Lane, through
+`--reask-command`, in a new clone at the same path that holds every Lane's
+landed work. It starts a new session, through `--dispatch-command`, only when
+that session gives no valid reply or reports failed, or when the Lane's record
+names no session; `docs/adr/0040` holds the reasons.
 A repair whose Worker reports failed is kept, with the Worker's notes, in the
 MSP's reason when it is held back, in its `repair` list in the JSON result and
 in an `attention` line.
@@ -687,6 +694,29 @@ behind any of them. A clean or smudge filter the repository configures to a
 tracked program still runs outside the sandbox. A hook that refuses the change
 holds the MSP back as `gate-failed`, with exit 21.
 
+With `--reach-command`, one more stage runs once per MSP, after the gate when
+no acceptance test failed and after the hook when it refused nothing. mitosis
+checks out the MSP's finished head, detached and holding only committed files,
+prepares it as the gate prepares its checkouts, with the repository's
+dependency folders linked in or `--gate-setup` run there, and runs the command
+in it once. `{base}` is the commit the MSP's change is measured from. The
+command, and not mitosis, decides which existing tests the change reaches and
+compares them with the base: exit 0 says none fails at the head that passes on
+the base, exit 1 says one does and prints its name, and any other exit says
+nothing could be judged. Its output is kept as `reach.out` and `reach.err` in
+the run directory's `gate/reach-msp-<n>` folder.
+
+An exit of 1 gives one repair to the Lane of the MSP that landed last, since
+its clone held the others' work. That repair is told the output and may change
+an existing test that asserts behaviour the spec changes on purpose, even one
+outside its write-set, naming it in its reply; it may loosen no other test and
+write no snapshot, baseline, golden, allowlist or skip list. The gate and the
+stage then judge the new head, and a second failure holds the MSP back as
+`gate-failed`, with exit 21 and the end of the output in its reason. A stage
+that judged nothing never holds the MSP: its sentence goes into the MSP's
+`repair` list and an `attention` line. `--relock` does not run the stage.
+`docs/adr/0041` and `docs/adr/0042` hold the reasons.
+
 An acceptance run that leaves a referee path in the clean checkout differing
 from the commit is caught the same way as a committed write: the gate lists
 it under its `referee` list, and the MSP is held back as `referee-reverted`
@@ -710,7 +740,8 @@ finding that carries the refusal and the check-author's notes.
 A repair lands the way a first attempt does: a write to another Lane's file is
 reported, a file a sibling had overwritten reaches the gate again, and an MSP
 built on the repaired one merges the repair before its own gate. A repair that
-stops at a usage limit parks the MSP with exit 13, and `--resume` finishes it.
+stops at a usage limit, in the Lane's own session or a new one, parks the MSP
+with exit 13, and `--resume` finishes it.
 
 A foreign write, a Lane's change to a file another Lane of its MSP owns and had
 already committed, lands on top of that Lane's commit in its own commit, and
