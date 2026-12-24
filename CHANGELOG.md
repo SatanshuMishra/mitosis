@@ -3,6 +3,23 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.28.0 - 2026-12-23
+
+- `--reach-command TEMPLATE` runs the existing tests an MSP's change reaches,
+  once per MSP after its gate passes, in a clean checkout of the finished head.
+  Exit 0 passes, exit 1 holds the MSP back as `gate-failed`, and any other exit
+  judged nothing and never holds it. The caller's command chooses the tests and
+  compares them with the base.
+- A reach failure returns once to the Lane that landed last, and an MSP whose
+  reached tests are still red after that repair is held.
+- A repair continues the session that built the Lane when a reask command is
+  given and that session answered; a continued session that fails falls back
+  to a new one.
+- Output a gate or reach command printed is passed on without NUL bytes, which
+  ended a run with no summary.
+- Without `--reach-command` a run behaves as before, apart from the continued
+  repair session. `docs/adr/0040`, `0041` and `0042` hold the reasons.
+
 ## 0.27.0 - 2026-12-23
 
 - A relock runs only the acceptance tests held by the locked files that differ
