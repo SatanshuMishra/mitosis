@@ -124,6 +124,7 @@ LANE_RECORD_KEYS = (
 )
 
 MAX_OUTPUT = 4000
+NUL = "\0"
 
 
 INSTALLED_FOLDERS = frozenset(("node_modules",))
@@ -3693,7 +3694,7 @@ def _gate_log_tail(settings, msp, entry):
 
 def _read_tail(path):
     with open(path, encoding="utf-8", errors="replace") as handle:
-        return handle.read()[-MAX_OUTPUT:]
+        return handle.read()[-MAX_OUTPUT:].replace(NUL, "")
 
 
 def _failing_by_lane(plan, gate_result):

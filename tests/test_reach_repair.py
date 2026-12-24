@@ -117,6 +117,7 @@ class ReachRepair(unittest.TestCase):
         )
         self.assertEqual(suite.returncode, 0, suite.stderr)
         self.assertEqual(build.reply("0.repair")["session_id"], build.reply("0")["session_id"])
+        self.assertFalse(os.path.exists(os.path.join(build.run_dir, "lanes", "0.repair.retry.out")))
 
 
 def load_tests(loader, tests, pattern):

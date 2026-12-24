@@ -10,7 +10,7 @@ The command, and not mitosis, decides which tests the change reaches and compare
 
 The stage runs once per MSP and never per Lane. An earlier per-Lane run of affected tests took 59 percent of a measured build's elapsed time, and a Lane is a partial tree, so a test can be red there only because its sibling has not landed.
 
-A run that judged nothing never holds the MSP, as 0025 says of an acceptance test that could not be judged: a missing tool is no verdict on the code. Its sentence is kept in the MSP's repair list and in an attention line, so the caller knows the tests were not judged. The gate's inputs include the command only when one is given, so a gate recorded without it keeps its hash, and one recorded before the flag was added is judged again. Without the flag a run behaves as it did.
+A run that judged nothing never holds the MSP, as 0025 says of an acceptance test that could not be judged: a missing tool is no verdict on the code. Its sentence is kept in the MSP's repair list and in an attention line, so the caller knows the tests were not judged. The gate's inputs include the command only when one is given, so a gate recorded without it keeps its hash, and one recorded before the flag was added is judged again when the resumed run pushes. An MSP that a run without the flag left committed and unpushed is not judged again by a resume that also does not push: it is judged when a resume pushes it. Without the flag a run behaves as it did.
 
 Three other shapes were turned down:
 
