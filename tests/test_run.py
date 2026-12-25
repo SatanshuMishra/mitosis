@@ -701,7 +701,7 @@ class Dispatch(RepoCase):
         self.assertEqual(by_step["e"]["state"], "ok")
         self.assertEqual(by_step["c"]["state"], "ok", by_step["c"].get("reason"))
         m = next(int(i) for i, msp in enumerate(plan["msps"]) if "a" in msp["steps"])
-        self.assertIn("is failed", final["msps"][str(m)]["reason"])
+        self.assertIn("the Step a failed: ", final["msps"][str(m)]["reason"])
 
     def a_commit_msg_hook_never_refuses_a_landing(self):
         hook = os.path.join(self.repo, ".git", "hooks", "commit-msg")
