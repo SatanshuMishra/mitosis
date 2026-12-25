@@ -48,7 +48,10 @@ class ReplyCarriesChecks(unittest.TestCase):
 
     def test_the_brief_says_when_a_check_is_an_unreached_target(self):
         self.assertIn("`checks`", core.RETURN_CONTRACT)
-        self.assertIn("unreached-target", core.RETURN_CONTRACT)
+        self.assertIn(
+            "Use the outcome unreached-target only for a check that compares a measured number",
+            core.RETURN_CONTRACT,
+        )
 
 
 OVER_TARGET = {"status": "failed", "notes": "still over the target", "checks": [MISSED]}
@@ -100,6 +103,15 @@ class RetryCarriesChecks(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 10, fixtures.tail(completed))
         self.assertEqual(summary["lanes"][0]["state"], "failed")
+        self.assertIn("no-such-worker", summary["lanes"][0]["reason"])
+
+    def test_a_re_ask_command_that_cannot_start_fails_its_lane_and_the_run_reports(self):
+        scratch = self._scratch(finishes.Scratch)
+        missing = os.path.join(scratch.stubs, "no-such-worker") + " {prompt} {session_id} {schema}"
+        completed, summary = scratch.built(
+            [finishes.built_step()], {"first": [{"status": "unknown"}]}, reask=missing
+        )
+        self.assertEqual(completed.returncode, 10, fixtures.tail(completed))
         self.assertIn("no-such-worker", summary["lanes"][0]["reason"])
 
     def test_a_session_that_cannot_be_asked_again_leaves_the_step_to_a_new_one(self):
