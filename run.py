@@ -3,6 +3,7 @@ import collections
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import queue
@@ -607,7 +608,7 @@ def build_argv(template, values):
         if key not in values:
             return match.group(0)
         value = values[key]
-        return "" if value is None else str(value)
+        return "" if value is None else str(value).replace(NUL, "")
 
     return [PLACEHOLDER.sub(fill, argument) for argument in shlex.split(template)]
 
@@ -768,6 +769,9 @@ def call_files(folder, stem):
     }
 
 
+WORKER_UNLAUNCHED = "mitosis could not run the Worker's command: %s"
+
+
 def _called(code, out, err, first=None):
     returned, errors = read_return(out)
     return {
@@ -780,8 +784,23 @@ def _called(code, out, err, first=None):
     }
 
 
+def _unlaunched(error, out, err, first=None):
+    return {
+        "exit": None,
+        "returned": None,
+        "errors": (),
+        "stdout": out,
+        "stderr": err,
+        "first_exit": first,
+        "launch_error": WORKER_UNLAUNCHED % error,
+    }
+
+
 def worker_call(argv, reask, cwd, files, env=None, sandbox=None):
-    code = run_command(argv, cwd, files["out"], files["err"], env, sandbox)
+    try:
+        code = run_command(argv, cwd, files["out"], files["err"], env, sandbox)
+    except (OSError, ValueError) as error:
+        return _unlaunched(error, files["out"], files["err"])
     first = _called(code, files["out"], files["err"])
     if first["returned"] is not None or usage_limit_line(files["out"], files["err"]) is not None:
         return first
@@ -789,7 +808,10 @@ def worker_call(argv, reask, cwd, files, env=None, sandbox=None):
         reask["template"],
         {**reask["values"], "prompt": handoff.reask_prompt(WORKER_RETURN, first["errors"])},
     )
-    code = run_command(again, cwd, files["reask_out"], files["reask_err"], env, sandbox)
+    try:
+        code = run_command(again, cwd, files["reask_out"], files["reask_err"], env, sandbox)
+    except (OSError, ValueError) as error:
+        return _unlaunched(error, files["reask_out"], files["reask_err"], first["exit"])
     return _called(code, files["reask_out"], files["reask_err"], first["exit"])
 
 
@@ -1097,7 +1119,7 @@ def _lane_environ(plan, lane, branch, env):
 
 
 def output_tail(called, max_output):
-    if called["returned"] is not None:
+    if called["returned"] is not None or not os.path.isfile(called["stdout"]):
         return None
     with open(called["stdout"], encoding="utf-8", errors="replace") as handle:
         text = handle.read()
@@ -1197,6 +1219,8 @@ FAILING_CHECKS = (
     "check in `checks` with the outcome unreached-target and what you measured."
 )
 
+CHECKS_LEFT_OUT = "%d more of its checks are left out here"
+
 CHECK_TRIED = "%(check)s measured %(measured)s against a target of %(target)s; tried: %(tried)s"
 
 RETRY_STEM = "retry"
@@ -1209,7 +1233,11 @@ def _attempt_stem(lane, retrying):
 
 
 def _told_checks(checks):
-    return tuple((CHECK_TRIED % check).replace(NUL, "") for check in checks)
+    told = tuple(CHECK_TRIED % check for check in checks)
+    sizes = tuple(itertools.accumulate(len(line) for line in told))
+    shown = max(1, sum(1 for size in sizes if size <= MAX_OUTPUT))
+    left_out = len(told) - shown
+    return told[:shown] + ((CHECKS_LEFT_OUT % left_out,) if left_out > 0 else ())
 
 
 def _retry_guidance(returned):
@@ -1467,7 +1495,11 @@ def _land(plan, lane, tree, record, run_dir, header, settled=None):
 
 
 def called_verdict(called):
-    judged, why = lane_verdict(called["exit"], called["returned"], called["errors"])
+    judged, why = (
+        ("failed", called["launch_error"])
+        if called.get("launch_error")
+        else lane_verdict(called["exit"], called["returned"], called["errors"])
+    )
     if judged == "ok" or called["first_exit"] is None:
         return judged, why
     return judged, "exit %d with no valid reply; re-asked once: %s" % (called["first_exit"], why)

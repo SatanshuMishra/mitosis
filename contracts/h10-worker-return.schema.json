@@ -32,6 +32,7 @@
     "checks": {
       "description": "Every check that still fails; unreached-target marks a measured number the Worker cannot bring to its required target, which ends the Lane for a decision instead of another attempt.",
       "type": "array",
+      "maxItems": 50,
       "items": {
         "type": "object",
         "additionalProperties": false,

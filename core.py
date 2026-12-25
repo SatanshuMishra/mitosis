@@ -110,7 +110,7 @@ RETURN_CONTRACT = (
     'shaped {"status":"ok"|"failed","files_changed":["path",...],'
     '"notes":"<=%d chars"}, with notes at most %d characters; it is read from '
     "structured_output, never from a last JSON line. When you report failed, also list every "
-    "check that still fails in `checks`, each shaped "
+    "check that still fails in `checks`, 50 at most, each shaped "
     '{"check":"its id or name","outcome":"failed"|"unreached-target","measured":"the value you '
     'observed, with its unit","target":"the value required","tried":"what you did to make it '
     'pass"}. Use the outcome unreached-target only for a check that compares a measured number, '

@@ -8,6 +8,7 @@ sys.path.insert(0, HERE)
 
 import core
 import handoff
+import run
 import step_scratch as steps
 import test_every_finding as fixtures
 import test_finishes_the_work as finishes
@@ -34,6 +35,16 @@ class ReplyCarriesChecks(unittest.TestCase):
         found = handoff.errors("h10-worker-return", reply(unmeasured))
         self.assertEqual(len(found), 1, found)
         self.assertIn("measured", found[0])
+
+    def test_a_reply_listing_more_checks_than_a_prompt_can_hold_is_refused(self):
+        self.assertEqual(handoff.errors("h10-worker-return", reply(*[MISSED] * 50)), ())
+        self.assertEqual(len(handoff.errors("h10-worker-return", reply(*[MISSED] * 51))), 1)
+
+    def test_a_check_field_longer_than_its_limit_is_refused(self):
+        for field in ("check", "measured", "target", "tried"):
+            with self.subTest(field=field):
+                found = handoff.errors("h10-worker-return", reply({**MISSED, field: "x" * 1001}))
+                self.assertEqual(len(found), 1, found)
 
     def test_the_brief_says_when_a_check_is_an_unreached_target(self):
         self.assertIn("`checks`", core.RETURN_CONTRACT)
@@ -65,6 +76,43 @@ class RetryCarriesChecks(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, fixtures.tail(completed))
         first, second = scratch.attempts("first")
         self._told(second[len(first) :])
+
+    def test_a_second_brief_holds_a_bounded_list_and_counts_the_checks_left_out(self):
+        long = {**MISSED, "tried": "x" * 900}
+        note = run._retry_guidance({"checks": [long] * 50})
+        self.assertLess(len(note), run.MAX_OUTPUT + 1000)
+        shown = note.count("C1.1 measured")
+        self.assertGreater(shown, 0)
+        self.assertIn("%d more" % (50 - shown), note)
+
+    def test_a_nul_byte_in_a_reply_never_stops_the_second_attempt(self):
+        scratch = self._scratch(finishes.Scratch)
+        dirty = {**OVER_TARGET, "notes": "over\0 it", "checks": [{**MISSED, "tried": "a\0b"}]}
+        completed, _ = scratch.built([finishes.built_step()], {"first": [dirty, BUILT]})
+        self.assertEqual(completed.returncode, 0, fixtures.tail(completed))
+        self.assertIn("over it", scratch.attempts("first")[1])
+
+    def test_a_worker_command_that_cannot_start_fails_its_lane_and_the_run_reports(self):
+        scratch = self._scratch(finishes.Scratch)
+        missing = os.path.join(scratch.stubs, "no-such-worker") + " {task} {session_id} {schema}"
+        completed, summary = scratch.built(
+            [finishes.built_step()], {"first": [BUILT]}, flags=("--dispatch-command", missing)
+        )
+        self.assertEqual(completed.returncode, 10, fixtures.tail(completed))
+        self.assertEqual(summary["lanes"][0]["state"], "failed")
+        self.assertIn("no-such-worker", summary["lanes"][0]["reason"])
+
+    def test_a_session_that_cannot_be_asked_again_leaves_the_step_to_a_new_one(self):
+        scratch = self._scratch(steps.StepScratch)
+        missing = os.path.join(scratch.stubs, "no-such-worker") + " {prompt} {session_id} {schema}"
+        completed, _ = scratch.run(
+            steps.chained("one", "two"),
+            {"one": [steps.built("one")], "two": [steps.built("two", "one")]},
+            "--reask-command",
+            missing,
+        )
+        self.assertEqual(completed.returncode, 0, fixtures.tail(completed))
+        self.assertEqual(scratch.walked(), [("fresh", "one"), ("fresh", "two")])
 
     def _second_step_asked_again(self, *attempts):
         scratch = self._scratch(steps.StepScratch)

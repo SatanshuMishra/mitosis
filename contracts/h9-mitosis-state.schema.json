@@ -856,6 +856,7 @@
         },
         "checks": {
           "type": "array",
+          "maxItems": 50,
           "items": {
             "$ref": "#/$defs/reported_check"
           }
