@@ -106,6 +106,22 @@ STAMPING_CHECK = (
 )
 
 
+BASELINE = "tests/size_baseline.txt"
+BASELINE_TEXT = "2\n"
+HALVES = {
+    "calc.py": "def add(a, b):\n    return a + b\n",
+    "sums.py": "def total(values):\n    return sum(values)\n",
+}
+UNBUILT_OTHER = "import test_calc\n" + OTHER_CHECK.replace("from calc import", "from sums import")
+HALF_BUILT_SUMS = "def total(values):\n    return 0\n"
+LEAD_FILES = {
+    "lib/meadow.dart": "int petals() => 5;\n",
+    "web/meadow.ts": "export const petals = 5;\n",
+    "web/meadow.js": "exports.petals = 5;\n",
+    "tools/meadow.py": "PETALS = 5\n",
+}
+
+
 def last_line(completed):
     lines = completed.stdout.splitlines()
     return json.loads(lines[-1]) if lines else None
@@ -238,6 +254,59 @@ class Built:
     def dispatched(self):
         with open(os.path.join(self.scratch.stubs, "dispatch.log"), encoding="utf-8") as handle:
             return handle.read()
+
+
+BY_STEP = lock_fixtures.WORKER.replace(
+    "[sys.argv[1]]", "[sys.argv[1] if sys.argv[1] == 'lock' else os.environ['MITOSIS_ITEM']]"
+)
+
+
+class Unbuilt(Built):
+    def __init__(self, case, steps, jobs, author=(CHECK, OTHER)):
+        self.case = case
+        self.scratch = lock_fixtures.Scratch()
+        case.addCleanup(self.scratch.close)
+        lock_fixtures.put(os.path.join(self.scratch.stubs, "worker.py"), BY_STEP)
+        self.tree = os.path.join(self.scratch.run_dir, "trees", LABEL)
+        self.state = os.path.join(self.scratch.run_dir, "state.json")
+        self.journal = os.path.join(self.scratch.run_dir, "relock", "msp-0.json")
+        self.flags = ()
+        checks = {**step("check-author", author, LABEL), "role": "check-author"}
+        self.items = self.scratch.items(
+            [
+                {key: value for key, value in checks.items() if key != "msp"},
+                *({**entry, "after": ["check-author"]} for entry in steps),
+            ]
+        )
+        self.scratch.jobs(jobs)
+        completed = self.scratch.build(self.items, *self.flags)
+        case.assertNotEqual(completed.returncode, 0, "the build" + tail(completed))
+
+    def lanes(self):
+        with open(self.state, encoding="utf-8") as handle:
+            recorded = json.load(handle)["lanes"]
+        return {index: (lane["state"], lane["commit"] is not None) for index, lane in recorded.items()}
+
+    def resume(self, writes, name="build"):
+        self.scratch.jobs({name: {"step": name, "writes": writes}})
+        return self.scratch.build(self.items, *self.flags, "--resume")
+
+    def gated(self):
+        with open(self.state, encoding="utf-8") as handle:
+            properties = json.load(handle)["msps"]["0"]["gate"]["properties"]
+        return {entry["test"]: (entry["outcome"], entry.get("reverted")) for entry in properties}
+
+
+def unlanded(case):
+    built = Unbuilt(
+        case,
+        [step("build", ["calc.py"], LABEL, [PROPERTY, OTHER_PROPERTY])],
+        {"lock": {"step": "lock", "writes": {BASELINE: BASELINE_TEXT}}},
+        (CHECK, OTHER, BASELINE),
+    )
+    case.assertEqual(built.lanes(), {"0": ("failed", False)})
+    case.assertEqual(built.referee()["locked"], [BASELINE])
+    return built
 
 
 class Stacked:
@@ -461,6 +530,69 @@ class RelockFoldedChecks(RelockCase):
         built = Built(self, accept=COLLECTING_ACCEPT)
         built.commit({CHECK: REPAIRED_CHECK})
         self._relocked(built, built.relock(CHECK))
+
+
+class RelockUnbuiltChecks(RelockCase):
+    def _unjudged(self, completed, paths, relocked=()):
+        self.assertEqual(completed.returncode, 0, "the relock" + tail(completed))
+        self.assertEqual(
+            last_line(completed),
+            {"relocked": list(relocked), "refused": None, "unjudged": list(paths)},
+            tail(completed),
+        )
+
+    def a_lead_change_on_a_part_with_nothing_landed_is_reported_and_stays_on_the_branch(self):
+        built = unlanded(self)
+        self._relocked(built, built.relock(), ())
+        head = built.commit({CHECK: REPAIRED_CHECK, OTHER: OTHER_CHECK, "calc.py": CALC, **LEAD_FILES})
+        state = read_bytes(built.state)
+        self._unjudged(built.relock(CHECK), (CHECK, OTHER))
+        self.assertEqual(built.head(), head)
+        self.assertEqual(read_bytes(built.state), state)
+        self.assertEqual(built.tree_git("status", "--porcelain"), "")
+        resumed = built.resume({"calc.py": CALC + "\n"})
+        self.assertEqual(built.gated(), {"Calc.adds": ("pass", 1), "Total.sums": ("pass", 1)}, tail(resumed))
+        built.tree_git("merge-base", "--is-ancestor", head, BRANCH)
+        for path, content in {CHECK: REPAIRED_CHECK, **LEAD_FILES}.items():
+            with self.subTest(path=path):
+                self.assertEqual(built.scratch.checked("show", "%s:%s" % (BRANCH, path)), content)
+
+    def an_emptied_check_a_relock_could_not_judge_holds_the_rebuilt_part(self):
+        built = unlanded(self)
+        built.commit({CHECK: WEAKENED_CHECK, OTHER: OTHER_CHECK})
+        self._unjudged(built.relock(CHECK), (CHECK, OTHER))
+        resumed = built.resume({"calc.py": CALC})
+        self.assertEqual(resumed.returncode, 21, tail(resumed))
+        self.assertEqual(built.dispatched().count("build\n"), 2)
+        self.assertEqual(built.gated(), {"Calc.adds": ("inert", 0), "Total.sums": ("pass", 1)})
+        self.assertIn("tests/test_calc.py::Calc.adds passes on the base", last_line(resumed)["msps"][0]["reason"])
+
+    def a_lock_stage_check_changed_on_a_part_with_nothing_landed_is_still_refused(self):
+        built = unlanded(self)
+        built.commit({BASELINE: "3\n", CHECK: WEAKENED_CHECK})
+        completed = built.relock(CHECK)
+        self.assertEqual(completed.returncode, 1, tail(completed))
+        self.assertIn(BASELINE, last_line(completed)["refused"])
+        self.assertIsNone(held_bytes(built.journal))
+
+    def a_part_with_one_lane_landed_judges_that_lanes_checks_and_reports_the_others(self):
+        built = Unbuilt(
+            self,
+            [
+                step("build", ["calc.py"], LABEL, [PROPERTY]),
+                step("sum", ["sums.py"], LABEL, [OTHER_PROPERTY]),
+            ],
+            {"build": {"step": "build", "writes": {"calc.py": HALVES["calc.py"], CHECK: LOCKED_CHECK}}},
+        )
+        self.assertEqual(built.lanes(), {"0": ("ok", True), "1": ("failed", False)})
+        head = built.commit({CHECK: REPAIRED_CHECK, OTHER: UNBUILT_OTHER, "sums.py": HALF_BUILT_SUMS})
+        self._unjudged(built.relock(CHECK), (OTHER,), (CHECK,))
+        self.assertEqual(built.head(), head)
+        self.assertEqual(built.referee()["locked"], [CHECK])
+        self.assertEqual(run.unjudged_checks(built.scratch.run_dir, 0, built.tree, head), {OTHER})
+        resumed = built.resume({"sums.py": HALVES["sums.py"]}, "sum")
+        self.assertEqual(resumed.returncode, 0, tail(resumed))
+        self.assertEqual(built.gated(), {"Calc.adds": ("pass", 1), "Total.sums": ("pass", 1)})
 
 
 class RelockCharterLockedChecks(RelockCase):
@@ -941,6 +1073,15 @@ def load_tests(loader, standard, pattern):
                 "a_repair_reverted_after_its_relock_counts_as_unchanged",
                 "a_check_weakened_where_the_locked_check_could_not_run_at_the_base_is_refused",
                 "a_repair_where_neither_content_can_run_at_the_base_relocks",
+            ),
+        ),
+        (
+            RelockUnbuiltChecks,
+            (
+                "a_lead_change_on_a_part_with_nothing_landed_is_reported_and_stays_on_the_branch",
+                "an_emptied_check_a_relock_could_not_judge_holds_the_rebuilt_part",
+                "a_lock_stage_check_changed_on_a_part_with_nothing_landed_is_still_refused",
+                "a_part_with_one_lane_landed_judges_that_lanes_checks_and_reports_the_others",
             ),
         ),
         (

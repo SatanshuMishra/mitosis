@@ -14,17 +14,17 @@ anything; a model may judge nothing. Every gate in mitosis is a program.
 
 ## When to reach for it
 
-Reach for mitosis when all three hold:
+Use it when all three hold:
 
 1. Two or more changes are on the table, and at least two of them touch
    different files. Work that shares a file becomes one Lane and runs
    serially inside one branch; only disjoint write-sets buy parallelism.
-2. Each change can name a test that proves it. The gate runs that test
-   once, against the finished work; a change with no such
+2. Each change can name a test that proves it. The gate runs that
+   test; a change with no such
    test is still built, but the run proves nothing about it and says so.
-3. A human will review each part as its own pull request.
+3. A human reviews each part as its own pull request.
 
-Do not reach for it when:
+Do not use it when:
 
 - There is one change, or every change touches the same files: the plan
   collapses to one Lane. Run with `--plan-only` when unsure; the report shows
@@ -248,13 +248,14 @@ regression, a migration folder or an import run in parallel and are named in
 mitosis exits 3 when git has no commit identity. A failed Step is asked again
 once, told why; a refused commit fails that Lane alone.
 
-The gate runs each acceptance property once, against the finished work.
-`pass`: it exited 0 there. `inconclusive`: the
-acceptance command could not judge it. `not-applicable`: the Step declared none or
-changed no implementation. Implementation is derived: the MSP's
+The gate runs each acceptance property against the finished work, and a
+folded check on the base too. `pass`: it exits 0 on the work.
+`inert`: it exits 0 on the base, proving nothing. `inconclusive`:
+nothing judged it. `not-applicable`: the Step declared none or
+changed no implementation. Implementation is the MSP's
 write-set minus the files its acceptance properties name.
 
-A property exiting 1 with the work present gets one repair per fresh
+A property `inert` or exiting 1 on the work gets one repair per fresh
 gate verdict, in its Step's session; still failing, it holds its MSP `gate-failed`, exit 21:
 committed, never pushed; a gate that could not run holds it too. Every
 other verdict ships and is named in the pull request's Testing table. A

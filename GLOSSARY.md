@@ -90,7 +90,7 @@ An acceptance test a check author writes before the build, locked only when it f
 _Avoid_: frozen test, pinned test
 
 **Guard**:
-An acceptance test that passes with and without the work while another test of its Step fails without it, so it proves the work left that behaviour alone and not that the work exists. The lock accepts it, and at the gate it must pass against the finished work like any other test.
+An acceptance test that passes with and without the work while another test of its Step fails without it, so it proves the work left that behaviour alone and not that the work exists. The lock accepts it, and at the gate it must pass against the finished work like any other test. A check a relock left unjudged is never one.
 _Avoid_: regression test, no-op test
 
 **Probe files**:
@@ -102,8 +102,12 @@ The commit holding an MSP's locked checks on top of the feature base: the first 
 _Avoid_: test commit, base commit
 
 **Relock**:
-The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave the acceptance tests the change reaches passing at the MSP's head. The change reaches only the tests held by the locked files that differ from the content last proved when each of those files holds one and no other source file names it, and every acceptance test of the MSP otherwise. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time, except a built-in referee path a lock stage wrote, which is proved as a check its lock stage wrote.
+The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave the acceptance tests the change reaches passing at the MSP's head. The change reaches only the tests held by the locked files that differ from the content last proved when each of those files holds one and no other source file names it, and every acceptance test of the MSP otherwise. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time, except a built-in referee path a lock stage wrote, which is proved as a check its lock stage wrote. A folded check no landed Lane's Steps write is an unjudged check and takes no part in the proof.
 _Avoid_: unlock, second lock stage
+
+**Unjudged check**:
+A folded check changed on an MSP's branch while no Lane that writes it had landed, so a relock had no built content to compare. The relock names it and keeps its path in the run dir, and the gate of the later build refuses it when it passes on the MSP's base.
+_Avoid_: skipped check, unproven check
 
 **Relock journal**:
 The file in the run dir, one per MSP, listing the commits at which a relock held. A commit the MSP's branch no longer descends from counts for nothing, and an MSP that merges another reads that MSP's journal beside its own.
@@ -136,7 +140,7 @@ A file in the Worker's worktree that the MSP's commit does not carry; it never r
 _Avoid_: stray, uncommitted write
 
 **Held-back MSP**:
-An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or with an existing test its change reaches failing after its repair, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
+An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or with a folded check still passing without the work after it, or with an existing test its change reaches failing after its repair, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
 
 **Parked Lane**:
 A Lane whose Worker stopped at a usage limit, or that was not dispatched after one, recorded parked-limit so a resume runs it.

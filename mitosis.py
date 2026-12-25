@@ -2501,6 +2501,7 @@ def execute(args, plan, models, run_dir, repo, root, base=None):
             reask_command=args.reask_command,
             prompt_template=args.prompt_template,
             max_output=args.max_output_bytes,
+            folded_checks=check_author_files(args, plan),
         ), None
     except (run.ConfigError, run.ResumeError) as error:
         raise Refusal(str(error))
@@ -2704,6 +2705,22 @@ def folds_as_planned(args, plan, items, root):
     return _step_files(folded, sliced_paths(plan)) == _step_files(plan.get("items") or ())
 
 
+def _unsliced_files(plan, items):
+    sliced = sliced_paths(plan)
+    return tuple(
+        path
+        for author in core.check_author_steps(items)
+        for path in core._files(author)
+        if referee.normalised(path) not in sliced
+    )
+
+
+def check_author_files(args, plan):
+    if not plan.get(FOLDED_KEY) or not args.items:
+        return ()
+    return _unsliced_files(plan, read_items(os.path.abspath(args.items)))
+
+
 def folded_check_files(args, plan, root):
     folded = list(plan.get(FOLDED_KEY) or ())
     if not folded:
@@ -2714,13 +2731,7 @@ def folded_check_files(args, plan, root):
             "--items does not fold into the Steps plan %s holds, so the files of its check-author "
             "Steps %s cannot be read from it" % (plan.get("plan_id"), ", ".join(folded))
         )
-    sliced = sliced_paths(plan)
-    return tuple(
-        path
-        for author in core.check_author_steps(items)
-        for path in core._files(author)
-        if referee.normalised(path) not in sliced
-    )
+    return _unsliced_files(plan, items)
 
 
 def relocked(args, repo, root, run_dir):
@@ -2767,7 +2778,8 @@ def relock_run(args):
         return ended_without_summary(
             EXIT_USAGE, RELOCK_UNUSABLE, RELOCK_UNJUDGED % (type(error).__name__, error)
         )
-    _print((json.dumps({"relocked": list(outcome.paths), "refused": outcome.refused}),))
+    unjudged = {"unjudged": list(outcome.unjudged)} if outcome.unjudged else {}
+    _print((json.dumps({"relocked": list(outcome.paths), "refused": outcome.refused, **unjudged}),))
     return EXIT_SHIPPED if outcome.refused is None else EXIT_RELOCK_REFUSED
 
 

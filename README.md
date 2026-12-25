@@ -560,10 +560,26 @@ the reason for a refusal:
 ```
 
 The list is empty when no locked check changed. A relock exits 0 when it held
-or had nothing to do, 1 when it refused, with the reason as one sentence and
+or had nothing to do, unjudged checks included, 1 when it refused, with the reason as one sentence and
 nothing written, and 2 when its flags, its `--items` or the run directory
 cannot be used or the proof could not be run, with nothing on standard
 output. Exit 1 is only ever a verdict on the repair.
+
+A build can fail before a Lane lands anything, and a caller may still commit
+work on that MSP's branch. A folded check that no landed Lane's Steps write has
+no built content to compare, so a relock does not judge it. When its content
+differs from the MSP's base, the object lists its path under one more key,
+which is absent when there is none:
+
+```json
+{"relocked": [], "refused": null, "unjudged": ["tests/test_calc.py"]}
+```
+
+The charter's and the lock stage's checks are judged as always, and so are the
+folded checks of the Lanes that did land. The commits stay on the branch, and
+`--resume` builds on them. The run directory keeps the unjudged paths, and the
+gate of the later build refuses each such check that passes on the base. A
+branch that no longer holds a commit a Lane landed is still exit 2.
 
 A relock that holds is recorded as the MSP's lock record at that head, and
 from then on the gate and the ship keep the repaired check where they would
@@ -605,8 +621,9 @@ commit they were read at. A real run refuses, with exit 3, a charter whose
 `- Locked:` path the feature branch does not hold, and a `- Locked:` line that
 is empty, absolute or contains `..`.
 
-The gate runs each acceptance property once, against the finished work, and a
-property that exits 1 there is the one verdict that holds its MSP. mitosis first gives the
+The gate runs each acceptance property against the finished work. A property
+that exits 1 there holds its MSP, and so does a folded check that proves
+nothing, described below. mitosis first gives the
 failing Step one repair, with the test's name and output, and judges again. A
 test still failing after that ends the MSP `gate-failed`, with exit 21: its work
 is committed on its branch and never pushed. A property the acceptance command
@@ -626,10 +643,21 @@ Every other verdict ships and is named in the pull request's Testing table.
 `pass` is a property that exits 0 against the finished work, and
 `inconclusive` one the acceptance command could not judge. A gate that could
 not run judged nothing, so its MSP is held back as `gate-failed`, with exit 21
-and the error in its `gate.error`. The gate never runs a
-property without the work and never alters the work to see whether a test
-notices, so `pass` says that the test passes, and not that it would fail
+and the error in its `gate.error`. The gate never alters the work to see
+whether a test notices, and a test no check-author wrote never runs without the
+work, so its `pass` says that the test passes, and not that it would fail
 without the work; `docs/adr/0028` holds the measurements behind that.
+
+A folded check, one a check-author Step lists and a Lane writes, runs once more
+on the MSP's base, with the check files of the finished work laid over it. Exit
+1 there is a failure without the work, and the check keeps its verdict. Exit 0
+is a pass without the work: the check is `inert`, gets the one repair and then
+holds its MSP, unless another folded check of its Step exits 1 on the base,
+which makes it a guard that ships as a pass. Any other exit shows nothing, and
+the reason says so. A check a relock left unjudged is never a guard, and is
+`inconclusive` when it cannot run on the base. The gate reads only the exit
+code, so an acceptance command that exits 1 for an import the base lacks
+makes a check that asserts nothing look like one that failed.
 
 The gate runs an MSP's properties several at a time, each in a clean checkout
 of its own: up to as many at once as `--concurrency` allows, and never more

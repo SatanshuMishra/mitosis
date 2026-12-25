@@ -2859,7 +2859,7 @@ def work_outcome(with_work):
 
 def gate_outcome(properties):
     outcomes = [entry["outcome"] for entry in properties]
-    for candidate in ("inconclusive", "pass"):
+    for candidate in ("inconclusive", "inert", "pass"):
         if candidate in outcomes:
             return candidate
     return "not-applicable"
@@ -2872,8 +2872,16 @@ def fails_with_the_work(entry):
     return entry.get("with_work") == ACCEPTANCE_FAILURE_EXIT
 
 
+def proves_nothing(entry):
+    return entry.get("outcome") == "inert"
+
+
 def failing_properties(result):
-    return tuple(entry for entry in (result or {}).get("properties") or () if fails_with_the_work(entry))
+    return tuple(
+        entry
+        for entry in (result or {}).get("properties") or ()
+        if fails_with_the_work(entry) or proves_nothing(entry)
+    )
 
 
 def cannot_run_with_the_work(entry):
@@ -2882,7 +2890,7 @@ def cannot_run_with_the_work(entry):
 
 
 def needs_repair(entry):
-    return fails_with_the_work(entry) or cannot_run_with_the_work(entry)
+    return fails_with_the_work(entry) or cannot_run_with_the_work(entry) or proves_nothing(entry)
 
 
 def unrunnable_properties(result):
@@ -2906,7 +2914,7 @@ def _gate_result(properties, implementation, commit):
     outcome = gate_outcome(resolved)
     return {
         "outcome": outcome,
-        "blocks": any(fails_with_the_work(entry) for entry in resolved),
+        "blocks": any(fails_with_the_work(entry) or proves_nothing(entry) for entry in resolved),
         "properties": resolved,
         "implementation": list(implementation),
         "reverted": [],
@@ -4094,6 +4102,109 @@ def _producer_block(plan, msp, state, producers):
     return None
 
 
+PASSES_WITHOUT_THE_WORK = "passes on the base without the work, so it proves nothing about the work"
+
+GUARDS_THE_BASE = (
+    "passes on the base too, where another acceptance test of its Step fails, so it guards what "
+    "the work left alone"
+)
+
+UNSHOWN_ON_THE_BASE = "could not run on the base (exit %d), so nothing shows it fails without the work"
+
+
+def _base_run_verdict(entry, changed_outside, failing_steps):
+    code = entry["reverted"]
+    if entry["with_work"] != 0 or code == ACCEPTANCE_FAILURE_EXIT:
+        return entry
+    if code != 0:
+        outcome = "inconclusive" if changed_outside else entry["outcome"]
+        return {**entry, "outcome": outcome, "reason": UNSHOWN_ON_THE_BASE % code}
+    if changed_outside or entry["step"] not in failing_steps:
+        return {**entry, "outcome": "inert", "reason": PASSES_WITHOUT_THE_WORK}
+    return {**entry, "reason": GUARDS_THE_BASE}
+
+
+def _recorded_base_runs(recorded_gate):
+    return {
+        key: entry["reverted"]
+        for key, entry in reusable_verdicts(recorded_gate).items()
+        if isinstance(entry.get("reverted"), int)
+    }
+
+
+def _base_with_checks(plan, msp, tree, settings, head, replayed, checks):
+    base, repo = settings["base_commit"], settings["repo"]
+    finished = isolation.held_tree(_expanded(tree["path"], head, base), replayed)
+    laid = (*acceptance_files(plan, msp), *(_norm(path) for path in plan.get("locked") or ()), *checks)
+    return {
+        **_expanded(repo, base, base),
+        **{path: finished[path] for path in laid if path in finished},
+    }
+
+
+def _base_runs(plan, msp, settings, target, beside, alone):
+    log_dir = os.path.join(settings["run_dir"], "gate", "base-msp-%d" % msp)
+    width = 1 if settings.get("gate_setup") is not None else settings["at_once"]
+
+    def ran(numbered):
+        number, checks = numbered
+        folder = os.path.join(log_dir, str(number))
+        with _one_checkout_runs(plan, settings, folder, (target,)) as accepted:
+            return {
+                position: accepted(position, entry, target, "without-work")
+                for position, entry in checks
+            }
+
+    shares = tuple(share for share in (beside[start::width] for start in range(width)) if share)
+    found = _at_once(ran, tuple(enumerate(shares)))
+    last = (ran((len(shares), alone)),) if alone else ()
+    return {position: code for codes in (*found, *last) for position, code in codes.items()}
+
+
+def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recorded_gate):
+    outside = unjudged_checks(settings["run_dir"], msp, tree["path"], head)
+    checks = frozenset(_norm(path) for path in settings.get("folded_checks") or ()) | outside
+    wanted = tuple(
+        (position, entry)
+        for position, entry in enumerate(result["properties"])
+        if "with_work" in entry and _norm(entry["file"]) in checks
+    )
+    if result["referee"] or not wanted:
+        return result
+    recorded = _recorded_base_runs(recorded_gate)
+    known = {
+        position: recorded[_verdict_key(entry)]
+        for position, entry in wanted
+        if _verdict_key(entry) in recorded
+    }
+    unrun = tuple(pair for pair in wanted if pair[0] not in known)
+    ran = (
+        _base_runs(
+            plan,
+            msp,
+            settings,
+            _base_with_checks(plan, msp, tree, settings, head, replayed, checks),
+            tuple(pair for pair in unrun if _norm(pair[1]["file"]) not in outside),
+            tuple(pair for pair in unrun if _norm(pair[1]["file"]) in outside),
+        )
+        if unrun
+        else {}
+    )
+    codes = {**known, **ran}
+    failing_steps = frozenset(
+        entry["step"] for position, entry in wanted if codes[position] == ACCEPTANCE_FAILURE_EXIT
+    )
+    judged = tuple(
+        _base_run_verdict(
+            {**entry, "reverted": codes[position]}, _norm(entry["file"]) in outside, failing_steps
+        )
+        if position in codes
+        else entry
+        for position, entry in enumerate(result["properties"])
+    )
+    return {**result, **_gate_result(judged, result["implementation"], result["commit"])}
+
+
 def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
     try:
         result = gate(
@@ -4112,6 +4223,9 @@ def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
             recorded_gate,
             settings.get("sandbox"),
             settings["at_once"],
+        )
+        result = _judged_on_the_base(
+            plan, msp, tree, settings, result["commit"], replayed or {}, result, recorded_gate
         )
     except (OSError, GitError, GateSetupError, subprocess.SubprocessError) as error:
         return {"gate": None, "gate_error": str(error)}
@@ -4181,6 +4295,11 @@ UNRUNNABLE_NOTE = (
     "The command is given the test file and the test's name separately; change the test file so "
     "each test runs under exactly the name given, and leave the name and what the test asserts "
     "as they are."
+)
+
+PROVES_NOTHING_NOTE = (
+    "\n\n%s passes without this Lane's work, on the commit the work starts from, so it proves "
+    "nothing. Change what it asserts so that it fails there and passes against the work."
 )
 
 REPAIR_WAY_OUT = (
@@ -4269,7 +4388,11 @@ def _left_out_note(tree, record):
 
 def _asked_and_shown(log_dir, failing, failed_note):
     asked, shown = (), ()
-    for note, wanted in ((failed_note, fails_with_the_work), (UNRUNNABLE_NOTE, cannot_run_with_the_work)):
+    for note, wanted in (
+        (failed_note, fails_with_the_work),
+        (UNRUNNABLE_NOTE, cannot_run_with_the_work),
+        (PROVES_NOTHING_NOTE, proves_nothing),
+    ):
         chosen = tuple((position, entry) for position, entry in failing if wanted(entry))
         if chosen:
             names = ", ".join(property_key(entry["file"], entry["test"]) for _, entry in chosen)
@@ -4909,6 +5032,21 @@ def _both_holds(unlocked, reach_hold):
     return {**unlocked, "reason": "%s; %s" % (unlocked["reason"], reach_hold["reason"])}
 
 
+HELD_ON_THE_GATE = (
+    ("%s failed against the finished work", fails_with_the_work),
+    ("%s " + PASSES_WITHOUT_THE_WORK, proves_nothing),
+)
+
+
+def _gate_hold_reason(failing, branch):
+    named = tuple(
+        (sentence, ", ".join(property_key(entry["file"], entry["test"]) for entry in failing if held(entry)))
+        for sentence, held in HELD_ON_THE_GATE
+    )
+    causes = " and ".join(sentence % names for sentence, names in named if names)
+    return "%s, so %s was committed and not pushed" % (causes, branch)
+
+
 def _held_back(gated, branch, hook_refusal=None, unlocked=None, reach_hold=None):
     if gated["gate"] is None:
         return {"state": MSP_GATE_FAILED, "reason": GATE_UNRUN % (branch, gated["gate_error"])}
@@ -4923,8 +5061,7 @@ def _held_back(gated, branch, hook_refusal=None, unlocked=None, reach_hold=None)
         return _both_holds(unlocked, reach_hold)
     return {
         "state": MSP_GATE_FAILED,
-        "reason": "%s failed against the finished work, so %s was committed and not pushed"
-        % (", ".join(property_key(entry["file"], entry["test"]) for entry in failing), branch),
+        "reason": _gate_hold_reason(failing, branch),
     }
 
 
@@ -5973,6 +6110,7 @@ def execute(
     prompt_template=None,
     max_output=MAX_OUTPUT,
     reach_command=None,
+    folded_checks=(),
 ):
     prior = prior_state(run_dir, plan, resume)
     header = carried_header(header, prior)
@@ -6026,6 +6164,7 @@ def execute(
         "gate_setup": gate_setup,
         "reach_command": reach_command,
         "gate_classes": tuple(gate_classes or ()),
+        "folded_checks": tuple(folded_checks),
         "sandbox": sandbox,
         "at_once": max(1, int(concurrency)),
         "seeds": seeds,
@@ -6264,7 +6403,7 @@ class RelockUnusable(RuntimeError):
     pass
 
 
-Relocked = collections.namedtuple("Relocked", ("paths", "refused"))
+Relocked = collections.namedtuple("Relocked", ("paths", "refused", "unjudged"))
 
 
 def relock_journal(run_dir, msp):
@@ -6293,6 +6432,48 @@ def read_relock_journal(run_dir, msp):
     if _journal_fault(held):
         raise ResumeError("%s is not the relock journal mitosis wrote" % path)
     return tuple(held["relocked"])
+
+
+UNJUDGED_KEYS = ("commit", "unjudged")
+
+NO_UNJUDGED_RECORD = {"commit": None, "unjudged": []}
+
+
+def unjudged_record(run_dir, msp):
+    return os.path.join(run_dir, RELOCK_DIR, "unjudged-msp-%d.json" % msp)
+
+
+def _unjudged_fault(held):
+    if not isinstance(held, dict) or tuple(held) != UNJUDGED_KEYS or not _commit_name(held["commit"]):
+        return True
+    paths = held["unjudged"]
+    return not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths)
+
+
+def read_unjudged_record(run_dir, msp):
+    path = unjudged_record(run_dir, msp)
+    if not os.path.lexists(path):
+        return NO_UNJUDGED_RECORD
+    try:
+        held = read_json(path)
+    except (OSError, ValueError) as error:
+        raise ResumeError("%s is not the record of unjudged checks mitosis wrote: %s" % (path, error))
+    if _unjudged_fault(held):
+        raise ResumeError("%s is not the record of unjudged checks mitosis wrote" % path)
+    return held
+
+
+def unjudged_checks(run_dir, msp, tree, head):
+    held = read_unjudged_record(run_dir, msp)
+    live = held["commit"] is not None and _reaches(tree, held["commit"], head)
+    return frozenset(held["unjudged"]) if live else frozenset()
+
+
+def _record_unjudged(run_dir, msp, tree, head, settled, unjudged):
+    earlier = unjudged_checks(run_dir, msp, tree, head)
+    left = sorted((earlier - frozenset(settled)) | frozenset(unjudged))
+    if left or earlier:
+        write_json(unjudged_record(run_dir, msp), {"commit": head, "unjudged": left})
 
 
 def relocks_held(plan, run_dir, msp):
@@ -6382,6 +6563,38 @@ def _relock_subject(plan, state, run_dir, label):
 def _folded_checks(authored, holders):
     return tuple(
         dict.fromkeys(path for path in (_norm(named) for named in authored) if path not in holders)
+    )
+
+
+UNBUILT_CHECK = "no Lane has built the Step it judges"
+
+
+def _landed_steps(plan, state, msp):
+    return tuple(
+        step
+        for index in _msp_lanes(plan, msp)
+        if (state["lanes"].get(str(index)) or {}).get("commit")
+        for step in plan["lanes"][index]["steps"]
+    )
+
+
+def _landed_files(plan, state, msp):
+    steps = _steps_by_name(plan)
+    return frozenset(
+        _norm(path) for name in _landed_steps(plan, state, msp) for path in steps[name].get("files") or ()
+    )
+
+
+def _unbuilt_classes(plan, state, msp, locked):
+    landed = _landed_steps(plan, state, msp)
+    return tuple(
+        {
+            "test": property_key(entry["file"], entry["test"]),
+            "class": "not-applicable",
+            "reason": UNBUILT_CHECK,
+        }
+        for entry in msp_properties(plan, msp)
+        if entry["file"] is not None and entry["step"] not in landed and _norm(entry["file"]) not in locked
     )
 
 
@@ -6581,18 +6794,20 @@ def _relocked(plan, state, settings, label, repairable, authored):
         _norm(path): commit
         for path, commit in referee_holders(plan, state, msp, state["base_commit"]).items()
     }
-    folded = _folded_checks(authored, holders)
+    authored_checks = _folded_checks(authored, holders)
+    landed = _landed_files(plan, state, msp)
+    folded = tuple(path for path in authored_checks if path in landed)
+    unbuilt = tuple(path for path in authored_checks if path not in landed)
     locked = tuple(holders) + folded
-    if not locked:
-        return Relocked((), None)
     built = _built_commit(plan, state, msp, tree, head) if folded else None
     own = _live_relocks(tree["path"], head, read_relock_journal(run_dir, msp))
     live = _live_relocks(tree["path"], head, relocks_held(plan, run_dir, msp))
     listed = {
         commit: _committed_entries(tree["path"], commit)
-        for commit in frozenset((head, *live, *holders.values(), *((built,) if built else ())))
+        for commit in frozenset((head, base, *live, *holders.values(), *((built,) if built else ())))
     }
     current = listed[head]
+    unjudged = tuple(path for path in unbuilt if current.get(path) != listed[base].get(path))
     proved = {
         path: (listed[holders.get(path, built)].get(path),)
         + tuple(listed[commit].get(path) for commit in live)
@@ -6600,7 +6815,15 @@ def _relocked(plan, state, settings, label, repairable, authored):
     }
     changed = tuple(path for path in locked if current.get(path) not in proved[path])
     if not changed:
-        return Relocked((), None)
+        _record_unjudged(run_dir, msp, tree["path"], head, unbuilt, unjudged)
+        return Relocked((), None, unjudged)
+    settings = {
+        **settings,
+        "gate_classes": (
+            *_unbuilt_classes(plan, state, msp, frozenset(locked)),
+            *settings["gate_classes"],
+        ),
+    }
     named = frozenset(_norm(path) for path in repairable)
     checks = _relock_checks(plan, msp, frozenset(locked), settings.get("gate_classes"))
     refusal = (
@@ -6627,13 +6850,14 @@ def _relocked(plan, state, settings, label, repairable, authored):
         )
     )
     if refusal is not None:
-        return Relocked((), refusal)
+        return Relocked((), refusal, unjudged)
     record = locked_record(
         settings["repo"], tree["branch"], head, [path for path in locked if path in current]
     )
     write_state(run_dir, _msp_record(_state_as_held_now(run_dir, state), msp, referee=record))
     write_json(relock_journal(run_dir, msp), {"relocked": [*own, head]})
-    return Relocked(changed, None)
+    _record_unjudged(run_dir, msp, tree["path"], head, (*unbuilt, *changed), unjudged)
+    return Relocked(changed, None, unjudged)
 
 
 def relock(
