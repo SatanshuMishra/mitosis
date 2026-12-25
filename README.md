@@ -163,14 +163,31 @@ render on each MSP's facts before any Worker is dispatched, so a missing
 pull-request command, one older than 0.3.0 or a refusal stops the run before
 a build is paid for.
 
-Every Lane is one Worker session, which builds the Lane's Steps in Step order
-on its MSP's branch, and lands one commit with the subject
-`<type>(<scope>): <steps>`, from `--pr-type` and `--pr-scope`, or `chore`
-with no scope when the run names none, its Steps' names joined by commas,
-and each Step's task's first sentence as a line of the body. Steps share a
-Lane exactly when they share a file other than a joint test file, described
-under "Test files several Steps add to", so the branch's history is one
-commit per Lane.
+Every Lane is one Worker session that builds the Lane's Steps in Step order,
+one turn per Step. When a Step's turn replies ok, mitosis runs that Step's own
+acceptance tests against the work so far and lands one commit for it on the
+MSP's branch, with the subject `<type>(<scope>): <step>`, from `--pr-type` and
+`--pr-scope`, or `chore` with no scope when the run names none, and the first
+sentence of the Step's task as the body. A Step without an acceptance test
+lands on its ok reply. A Lane of one Step runs its tests at the gate alone.
+Steps share a Lane exactly when they share a file other than a joint test
+file, described under "Test files several Steps add to".
+
+The next Step's turn continues the same session, through `--reask-command`, in
+the same clone. It gets a new session, in a clone of the branch that holds the
+committed Steps, only when the session can no longer continue well: its
+transcript shows that it was summarised, its last prompt was larger than half
+of the model's context window as the reply reports it, or it cannot be
+continued at all. A Step whose Worker reports failure, or whose tests fail, is
+asked for once more in the same session with the reason and the output. When it fails
+again the Lane stops there: the commits of the Steps before it stay on the
+branch, the later Steps are not started, and the MSP ends `partly-built`, with
+exit 10. It is not gated, pushed or given a pull request, its reason names the
+committed Steps with their commits, the failed Step and the Steps not started,
+and `--resume` continues at the failed Step. An MSP whose failed Lane committed nothing
+and that holds no other commit ends `blocked`. The state file and the JSON
+result carry one row per Step, with its state, commit, session and reason.
+`docs/adr` holds the reasons.
 
 Leave out `--pr-command` and mitosis pushes each branch, opens nothing, ends each such MSP `pushed`, and records
 the title and body in the run's state and in its JSON summary, so the caller
@@ -589,17 +606,17 @@ commit they were read at. A real run refuses, with exit 3, a charter whose
 is empty, absolute or contains `..`.
 
 The gate runs each acceptance property once, against the finished work, and a
-property that exits 1 there is the one verdict that holds its MSP. mitosis first gives the Lane that owns the
+property that exits 1 there is the one verdict that holds its MSP. mitosis first gives the
 failing Step one repair, with the test's name and output, and judges again. A
 test still failing after that ends the MSP `gate-failed`, with exit 21: its work
 is committed on its branch and never pushed. A property the acceptance command
 cannot run with the work present, exiting with neither 0 nor 1, gets the same
 one repair, told that the command is given the test file and the test's name
 separately; when it still cannot run, its MSP ships with it `inconclusive`.
-A repair continues the Worker session that built the Lane, through
+A repair continues the Worker session that built the Step, through
 `--reask-command`, in a new clone at the same path that holds every Lane's
 landed work. It starts a new session, through `--dispatch-command`, only when
-that session gives no valid reply or reports failed, or when the Lane's record
+that session gives no valid reply or reports failed, or when the Step's record
 names no session; `docs/adr/0040` holds the reasons.
 A repair whose Worker reports failed is kept, with the Worker's notes, in the
 MSP's reason when it is held back, in its `repair` list in the JSON result and
@@ -684,7 +701,7 @@ gate setup, and holds the MSP back as `gate-failed`, with exit 21.
 A pre-gate commit that git refuses holds the MSP back as `gate-failed`, with
 exit 21, its work left uncommitted in the worktree and no gate run.
 
-A Lane commits without the repository's hooks, because a Lane is a partial tree.
+A Step commits without the repository's hooks, because a Step is a partial tree.
 The pre-commit hook runs once per MSP, over the whole change as staged on its
 base, in a throwaway checkout, so it never moves the branch and whatever it
 edits or stages is discarded. Under `--worker-sandbox` it runs confined like the
@@ -706,8 +723,8 @@ the base, exit 1 says one does and prints its name, and any other exit says
 nothing could be judged. Its output is kept as `reach.out` and `reach.err` in
 the run directory's `gate/reach-msp-<n>` folder.
 
-An exit of 1 gives one repair to the Lane of the MSP that landed last, since
-its clone held the others' work. That repair is told the output and may change
+An exit of 1 gives one repair to the last Step of the Lane that landed last,
+since its clone held the others' work. That repair is told the output and may change
 an existing test that asserts behaviour the spec changes on purpose, even one
 outside its write-set, naming it in its reply; it may loosen no other test and
 write no snapshot, baseline, golden, allowlist or skip list. The gate and the
@@ -722,13 +739,13 @@ from the commit is caught the same way as a committed write: the gate lists
 it under its `referee` list, and the MSP is held back as `referee-reverted`
 and never pushed, with exit 9.
 
-A Lane whose Worker fails is dispatched once more, told why in the Worker's
-own notes. Every brief holds one write-set rule: a file outside the write-set
+A Lane of one Step whose Worker fails is dispatched once more in a new session,
+told why in the Worker's own notes. Every brief holds one write-set rule: a file outside the write-set
 that stands in the way is named in the notes of a failed reply, and only the
 second attempt may change it, a write mitosis keeps and shows to the gate;
 the same rule says a new file outside the write-set is kept only when the
 reply names it. A
-Worker that reports failure twice leaves its Lane `failed` and its MSP
+Worker that reports failure twice on one Step leaves its Lane `failed` and its MSP
 unshipped, its notes in both reasons, while every other MSP carries on. A
 check-author whose lock is refused gets one retry too: the same session
 continues in its clone, told what was refused, and it starts again only when

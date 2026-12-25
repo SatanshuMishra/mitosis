@@ -61,9 +61,13 @@ _Avoid_: body file, pull request template
 The call of pull-request render --fields that mitosis makes at the start of a run that names a type and subject, with each MSP's worst-case facts, so a missing, old or refusing renderer stops the run before any Worker is dispatched.
 _Avoid_: preflight check, dry run
 
-**Lane commit**:
-The one commit a Lane's Worker session lands on its MSP's branch, with the subject `<type>(<scope>): <step names>`, its Steps' names joined by commas.
-_Avoid_: step commit, landing commit
+**Step commit**:
+The one commit mitosis lands on an MSP's branch for a Step once its Worker replied ok and the Step's own acceptance tests did not fail, with the subject `<type>(<scope>): <step name>`. A Lane of one Step leaves those tests to the gate.
+_Avoid_: lane commit, landing commit
+
+**Partly-built MSP**:
+An MSP with at least one Step committed on its branch and one that failed twice, kept unpushed in the state partly-built so a resume continues at the failed Step.
+_Avoid_: half-built part, failed MSP
 
 ## Worker clones
 
@@ -120,11 +124,11 @@ A Lane's change to a file another Lane of its MSP owns that lands after that Lan
 _Avoid_: stray write, cross-Lane write, sibling write
 
 **Reached test**:
-A test the project already had that an MSP's change can affect, as the caller's reach command decides; the command runs once at the MSP's finished head, and one that fails there and passes on the base gets one repair by the Lane that landed last, then holds the MSP back.
+A test the project already had that an MSP's change can affect, as the caller's reach command decides; the command runs once at the MSP's finished head, and one that fails there and passes on the base gets one repair by the last Step of the Lane that landed last, then holds the MSP back.
 _Avoid_: affected test, regression suite
 
 **Repair**:
-One more turn of the Worker session that built the Lane, told which test failed and its output, in a clone that holds every Lane's landed work; a new session takes it only when that one cannot answer.
+One more turn of the Worker session that built the Step whose test failed, told which test failed and its output, in a clone that holds every Lane's landed work; a new session takes it only when that one cannot answer.
 _Avoid_: retry, fix round
 
 **Ignored file**:

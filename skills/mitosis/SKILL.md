@@ -37,20 +37,20 @@ Do not reach for it when:
 ## What the caller supplies
 
 mitosis names no model, holds no key and links no SDK. Every model call is a
-subprocess built from a command template the caller passes. Each template is
+subprocess built from the caller's command template. Each template is
 split into argv before its placeholders are substituted, so quotes or newlines in a task stay in one
-argument and no shell reinterprets them.
+argument, unseen by any shell.
 
 | Flag | Spawns | Placeholders |
 |---|---|---|
-| `--dispatch-command` | one Worker session per Lane, in its own clone | listed under --help |
+| `--dispatch-command` | one Worker session, in its Lane's clone | listed under --help |
 | `--acceptance-command` | one acceptance property, in a worktree | file, test, worktree |
 | `--reach-command` | existing tests an MSP's change reaches, after its gate; exit 1 holds it | worktree, base, msp, run_dir |
 | `--pr-command` | one pull request per MSP; optional, refused with `--no-push` | listed under --help |
 | `--render-command` | render --fields, per MSP at start and ship | none |
 | `--pr-type` `--pr-scope` `--pr-subject` `--pr-why` `--pr-impact` `--pr-blast-radius` | nothing; they are facts handed to render | none |
 | `--decompose-command` | the structure pass that turns a document into Steps, each with its task | prompt, model, document, session_id, schema |
-| `--reask-command` | the same session once more, for a reply failing its owned schema; required to call a model | prompt, session_id, schema, model |
+| `--reask-command` | the same session's next turn: a Step, a repair or a re-ask; required to call a model | prompt, session_id, schema, model |
 | `--worker-sandbox` | each Worker, gate and lock-stage run under sandbox-exec, writing only its clone or checkout, temp, transcript and `--worker-write` paths and signalling only its own sandbox; exit 3 without it | none |
 | `--worker-write` | nothing; one more sandbox-writable path; repeatable; exit 3 if it overlaps the run directory, repository or its git directory | none |
 | `--gate-classes` | nothing; a JSON `{test, class, reason}` list classing properties | none |
@@ -208,31 +208,34 @@ since the Steps were cut.
 ## What a run does
 
 Validate, schedule, one worktree and branch per MSP under the run directory,
-one Worker session per Lane, producers merged in first, then
-per MSP: land, commit, gate, reconcile, push, open a pull request stacked on its single
+Lanes built, producers merged in first, then
+per MSP: gate, reconcile, push, open a pull request stacked on its single
 predecessor when `--pr-command` is given, report.
 
-Every Lane is one Worker session, which builds its Steps in Step order on its
-MSP's branch and lands one commit: subject `<type>(<scope>): <steps>` (chore,
-no scope, if absent), body each Step's task's first sentence. Steps share a
+A Lane is one Worker session, one turn per Step in order. After each ok
+turn mitosis runs that Step's tests (a one-Step Lane's wait for the gate) and
+lands one commit: subject `<type>(<scope>): <step>` (chore, no scope, if
+absent), body its task's first sentence. A new session takes the next Step only
+if this one was summarised, last read over half its context window or cannot
+continue. A Step failing twice stops its Lane; with one committed, the MSP
+ends `partly-built`, exit 10, unpushed, and `--resume` continues there. Steps share a
 Lane exactly when they share a file, bar a test file each one's acceptance
 names, which mitosis joins as each Lane lands. On `--spec` and `--asks` each
 Step writes its own tests, whose files join its write-set unless the charter
 locks them.
 
-Each session builds in its own clone of the MSP branch under the run
-directory's `clones` folder, never in the MSP worktree.
-`--concurrency` Workers, four by default, run at once; the same number caps
-the tests a gate runs at once. mitosis reads a
+Each Lane builds in its own clone under the run directory's `clones`.
+`--concurrency`, four by default, caps the Workers and the tests a gate runs
+at once. mitosis reads a
 finished Lane's write-set from the clone's files, never running git there,
-and lands only those paths as one commit. A finished Lane is `held` until no
-Worker runs in its MSP, and a resume lands it without paying again. A write
+and lands only those paths. A finished Step is `held` until no
+Worker runs in its MSP; a resume lands it unpaid. A write
 outside the write-set is judged by reconcile only, exit 6, or reverted as a
 referee write, exit 9; the gate never sees it unless it is a
 foreign write. A new file there that no
 reply names is left out. JSON `sandbox` is
 sandbox-exec or `off`. Each git call
-drops the diff, pathspec, repository and object variables. Producer merges and Lane commits run no hooks; a git command meeting
+drops the diff, pathspec, repository and object variables. Producer merges and Step commits run no hooks; a git command meeting
 another process's lock is retried. A foreign write, a later
 change to a file whose Lane already committed, lands in its own commit; the
 gate judges it, the pull request and `attention` name it, and it sets no exit
@@ -242,8 +245,8 @@ mitosis orders no Steps itself: Lanes sharing a risk marker, a recorded
 regression, a migration folder or an import run in parallel and are named in
 `attention`; add an `after` edge if one needs the other.
 
-mitosis exits 3 when git has no commit identity. A failed Lane is
-retried once with the reason; a refused commit fails that Lane alone.
+mitosis exits 3 when git has no commit identity. A failed Step is asked again
+once, told why; a refused commit fails that Lane alone.
 
 The gate runs each acceptance property once, against the finished work.
 `pass`: it exited 0 there. `inconclusive`: the
@@ -251,8 +254,8 @@ acceptance command could not judge it. `not-applicable`: the Step declared none 
 changed no implementation. Implementation is derived: the MSP's
 write-set minus the files its acceptance properties name.
 
-A property exiting 1 with the work present gets its Lane one repair per fresh
-gate verdict; still failing, it holds its MSP `gate-failed`, exit 21:
+A property exiting 1 with the work present gets one repair per fresh
+gate verdict, in its Step's session; still failing, it holds its MSP `gate-failed`, exit 21:
 committed, never pushed; a gate that could not run holds it too. Every
 other verdict ships and is named in the pull request's Testing table. A
 failed repair's notes are in the MSP's `repair` list.
@@ -295,8 +298,7 @@ judges it when it exits 0 or 1, its first log kept as
 `<n>-with-work.beside.log`. `--gate-setup` keeps one checkout.
 
 Dependencies are the root's node_modules and venvs, a real node_modules folder an
-acceptance run installs, which stays for the gate's later runs and is cloned into
-its other checkouts, or `--gate-setup`, run
+acceptance run installs, kept for later runs and cloned into other checkouts, or `--gate-setup`, run
 once per gate with `{worktree}`; its output survives only at top-level names
 the commit lacks, such as the `.git` a git-running test needs. A top-level referee
 file or folder it makes, such as `conftest.py`, is fatal, exit 9. A Git LFS file stays
@@ -312,9 +314,8 @@ resetting its gitlink to the base's, exit 9.
 Reconcile compares what the git log says changed against what the Steps
 declared. A write outside the declaration is a finding; a declared path never
 written is one only when the MSP changed nothing. A write into a file another MSP owns is the serious one: merging
-both pull requests as they stand overwrites one with the other. The pull
-request that made the write names it under Trade-offs and open problems, and
-it sets the exit code. A repair on a caller-proved head that reaches a file
+both pull requests as they stand overwrites one with the other. The writing
+pull request names it, and it sets the exit code. A repair on a caller-proved head that reaches a file
 of an MSP stacked with this one is reported with the merge order instead,
 unless an MSP built on this one is already pushed.
 
@@ -325,8 +326,8 @@ Exit 0 means every MSP reached `shipped`, `pushed`, `unchanged` or
 entry, with its meaning on the report's last line.
 Lanes end `ok`, `failed`, `blocked`, `merge-blocked` or `parked-limit`; MSPs
 end `shipped`, `pushed`, `unchanged`, `committed`, `ship-failed`, `blocked`,
-`referee-reverted`, `gate-failed` or `parked`. An `unchanged` MSP adds nothing
-to its base, so nothing is pushed or opened and a dependant stacks on that
+`partly-built`, `referee-reverted`, `gate-failed` or `parked`. An `unchanged` MSP adds nothing
+to its base, so nothing is pushed and a dependant stacks on that
 base. `merge-blocked` wants a conflict resolved, `blocked` a predecessor
 fixed; both block dependents.
 
@@ -334,13 +335,10 @@ Every exit, a refusal, flag error or unexpected error included, ends with one
 JSON object as stdout's last line: the exit code and meaning, each Lane's
 state, reason, notes and log paths, each MSP's branch, base, pull request,
 title, body, gate verdict and reconcile findings, and an `attention` list. An
-exit with no run summary has empty `lanes`, `msps` and `findings`, its reason
-the only `attention` line. A caller reads that line, not the report. A stop
-signal ends mitosis by that same signal after it records the stop, with no
-result line.
+exit with no run summary holds only its reason, in `attention`. A caller reads that line, not the report. A stop
+signal ends mitosis by that signal, recorded, with no result line.
 
-The run directory keeps the plan, state, Steps, Worker output and worktrees,
-which survive a failure. A Lane's return is a claim; its log there and the
+The run directory keeps the plan, state, Steps, Worker output and worktrees. A Lane's return is a claim; its log there and the
 git log are the record.
 
 ## Resuming
