@@ -467,7 +467,7 @@
           "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
           "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
           "unit": "id",
-          "includes": "The dispatched Worker's session.",
+          "includes": "The first session of the Lane in this run; a Lane that needed a second one still starts once.",
           "excludes": "Sessions of structure and brief calls.",
           "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
           "readers": [
@@ -554,7 +554,7 @@
           "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
           "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
           "unit": "id",
-          "includes": "The dispatched Worker's session.",
+          "includes": "The session the Lane's record ended with; spend counts every session its Steps used.",
           "excludes": "Sessions of structure and brief calls.",
           "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
           "readers": [
@@ -1797,7 +1797,7 @@
               "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
               "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
               "unit": "id",
-              "includes": "The dispatched Worker's session.",
+              "includes": "The session the Lane's record ended with; spend counts every session its Steps used.",
               "excludes": "Sessions of structure and brief calls.",
               "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
               "readers": [

@@ -1032,6 +1032,46 @@ class Retention(unittest.TestCase):
         self.assertTrue(any(name.startswith("fresh.") for name in remaining), remaining)
 
 
+class SessionsOfALane(unittest.TestCase):
+    def metered(self, jobs):
+        sys.path.insert(0, os.path.join(ROOT, "tests"))
+        import step_scratch
+
+        scratch = step_scratch.StepScratch()
+        self.addCleanup(scratch.close)
+        completed, _ = scratch.run(step_scratch.chained("one", "two"), jobs(step_scratch))
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        store = scratch.env["PLUGIN_METRICS_DIR"]
+        lanes = [line["event"] for line in events_of(store) if line["event"].startswith("lane.")]
+        sessions = list(dict.fromkeys(turn["session"] for turn in scratch.turns()))
+        self.assertEqual(lanes, ["lane.start", "lane.end"])
+        return sessions, summary_of(store)
+
+    def test_every_session_a_lane_used_is_priced_and_the_lane_starts_and_ends_once(self):
+        sessions, summary = self.metered(
+            lambda steps: {
+                "one": [steps.built("one", prompt_tokens=150000)],
+                "two": [steps.built("two", "one")],
+            }
+        )
+        self.assertEqual((len(sessions), summary["sessions_missing"]), (2, 2))
+
+    def test_a_session_that_built_every_step_is_priced_once(self):
+        sessions, summary = self.metered(
+            lambda steps: {"one": [steps.built("one")], "two": [steps.built("two", "one")]}
+        )
+        self.assertEqual((len(sessions), summary["sessions_missing"]), (1, 1))
+
+    def test_a_new_session_that_repairs_a_step_is_priced(self):
+        sessions, summary = self.metered(
+            lambda steps: {
+                "one": [steps.built("one"), *[steps.built("one", "two", lost=True)] * 2],
+                "two": [steps.built("two")],
+            }
+        )
+        self.assertEqual((len(sessions), summary["sessions_missing"]), (2, 2))
+
+
 class SuiteIsolation(unittest.TestCase):
     def test_invoke_helper_isolates_the_store(self):
         import metrics_writer
