@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import handoff
 import step_scratch as steps
 import test_every_finding as fixtures
 
@@ -42,6 +43,102 @@ class StepSessions(unittest.TestCase):
             ],
         )
         self.assertIn("tests/test_two.py::T.works", rows[1]["reason"])
+
+    def test_a_step_whose_test_cannot_run_lands_when_its_second_reply_blames_the_environment(self):
+        self._unrunnable_test_of_two()
+        completed, summary = self.scratch.run(
+            steps.chained("one", "two", "three"),
+            {
+                "one": [steps.built("one")],
+                "two": [steps.built("two", "one"), {"status": "failed", "notes": "the runner needs a display"}],
+                "three": [steps.built("three", "one", "two")],
+            },
+            push=True,
+        )
+        self.assertEqual(completed.returncode, 0, fixtures.tail(completed))
+        self.assertEqual(self.scratch.subjects(), ["feat: one", "feat: two", "feat: three"])
+        part = summary["msps"][0]
+        self.assertEqual((part["state"], part["gate"]["outcome"]), ("shipped", "inconclusive"))
+        self.assertEqual(handoff.errors("h9-mitosis-state", self.scratch.state()), ())
+        self.assertIn("the runner needs a display", self.scratch.state()["lanes"]["0"]["steps"][1]["reason"])
+
+    def _unrunnable_test_of_two(self):
+        accept = os.path.join(self.scratch.stubs, "accept.py")
+        with open(accept, encoding="utf-8") as handle:
+            text = handle.read()
+        fixtures.put(
+            accept,
+            text.replace(
+                "folder, name = os.path.split(file)",
+                "if file == 'tests/test_two.py':\n    sys.exit(2)\nfolder, name = os.path.split(file)",
+                1,
+            ),
+        )
+
+    def test_a_second_ask_in_a_new_session_that_reports_failed_stops_the_lane(self):
+        self._unrunnable_test_of_two()
+        blamed = {"status": "failed", "notes": "the runner needs a display"}
+        self._run(
+            ("one", "two", "three"),
+            {
+                "one": [steps.built("one")],
+                "two": [steps.built("two", "one"), {**blamed, "lost": True}, {**blamed, "lost": True}, blamed],
+                "three": [steps.built("three", "one", "two")],
+            },
+            10,
+        )
+        self.assertEqual(self.scratch.subjects(), ["chore: one"])
+        self.assertEqual(self.scratch.walked()[-1], ("fresh", "two"))
+
+    def test_a_step_whose_test_failed_stops_the_lane_when_its_second_reply_reports_failed(self):
+        self._run(
+            ("one", "two"),
+            {"one": [steps.built("one")], "two": [steps.wrong("two", "one"), {"status": "failed", "notes": "gave up"}]},
+            10,
+        )
+        self.assertEqual(self.scratch.subjects(), ["chore: one"])
+
+    def test_a_check_a_later_step_adds_to_a_file_that_already_exists_waits_for_the_gate(self):
+        old = "import unittest\n\n\nclass T(unittest.TestCase):\n    def old(self):\n        pass\n"
+        new = (
+            "import unittest\n\nimport a\n\n\nclass T(unittest.TestCase):\n    def old(self):\n        pass\n\n"
+            "    def works(self):\n        self.assertEqual(a.one(), 2)\n"
+        )
+        scratch = steps.StepScratch({"tests/test_a.py": old, "a.py": ""})
+        self.addCleanup(scratch.close)
+        check = [{"file": "tests/test_a.py", "test": "T.works"}]
+        completed, summary = scratch.run(
+            [
+                fixtures.step("one", ["a.py"], "part", check),
+                fixtures.step("two", ["a.py", "tests/test_a.py"], "part", check, ["one"]),
+            ],
+            {
+                "one": [{"writes": {"a.py": steps.source("one")}}],
+                "two": [{"writes": {"tests/test_a.py": new}}],
+            },
+            push=True,
+        )
+        self.assertEqual(completed.returncode, 0, fixtures.tail(completed))
+        self.assertEqual(summary["msps"][0]["state"], "shipped")
+        self.assertEqual(scratch.walked(), [("fresh", "one"), ("continued", "two")])
+
+    def test_a_check_in_a_file_an_earlier_step_wrote_is_run_at_its_own_step(self):
+        shared = (
+            "import unittest\n\nimport a\n\n\nclass T(unittest.TestCase):\n"
+            "    def works(self):\n        self.assertEqual(a.two(), 2)\n"
+        )
+        completed, _ = self.scratch.run(
+            [
+                fixtures.step("one", ["a.py", "tests/test_shared.py"], "part", []),
+                fixtures.step("two", ["a.py"], "part", [{"file": "tests/test_shared.py", "test": "T.works"}], ["one"]),
+            ],
+            {
+                "one": [{"writes": {"a.py": steps.source("one"), "tests/test_shared.py": shared}}],
+                "two": [{"writes": {"a.py": steps.source("one")}}],
+            },
+        )
+        self.assertEqual(completed.returncode, 10, fixtures.tail(completed))
+        self.assertEqual(self.scratch.walked(), [("fresh", "one"), ("continued", "two"), ("continued", "two")])
 
     def test_every_step_lands_its_own_commit_from_one_session(self):
         summary = self._run(

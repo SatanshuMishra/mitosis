@@ -1673,7 +1673,7 @@ Building = collections.namedtuple(
 
 UNSTARTED = Building(None, None, None, "", None, None, False)
 
-Failure = collections.namedtuple("Failure", ("reason", "shown"))
+Failure = collections.namedtuple("Failure", ("reason", "shown", "tests_unrun"), defaults=(False,))
 
 Judgement = collections.namedtuple("Judgement", ("fails", "failure", "note"))
 
@@ -1942,10 +1942,11 @@ def _step_judgement(plan, lane, name, tree, record, building, step_gate, log_dir
         if found
     )
     asked, shown = _asked_and_shown(log_dir, wanting, STEP_FAILS_NOTE)
+    fails = bool(failing_properties(result))
     failure = Failure(
-        STEP_TESTS_FAILED % " and ".join(verdicts), "".join((*asked, REPAIR_WAY_OUT, *shown))
+        STEP_TESTS_FAILED % " and ".join(verdicts), "".join((*asked, REPAIR_WAY_OUT, *shown)), not fails
     )
-    return Judgement(bool(failing_properties(result)), failure, failure.reason)
+    return Judgement(fails, failure, failure.reason)
 
 
 def _judged_step(record, building, judgement, several):
@@ -2027,6 +2028,13 @@ def _built_step(plan, lane, name, tree, building, turn, step_gate, log_dir, max_
     if step_gate is None or record["state"] != "ok":
         return record, UNJUDGED_STEP
     return record, _step_judgement(plan, lane, name, tree, record, building, step_gate, log_dir)
+
+
+def _left_to_the_gate(turn, building):
+    asked_about_unrun_tests = building.failure is not None and building.failure.tests_unrun
+    if asked_about_unrun_tests and turn["state"] == "failed" and building.session is not None:
+        return {**turn, "state": "ok"}
+    return turn
 
 
 def _stopped_lane(lane, msp, state, building, **fields):
@@ -2350,6 +2358,7 @@ def dispatch(
                         progress = {**progress, lane: building._replace(session=None, lost=True)}
                         pending = [lane] + pending
                         continue
+                    turn = _left_to_the_gate(turn, building)
                     failure = (
                         Failure(turn["reason"], _retry_guidance(turn["returned"]))
                         if turn["state"] == "failed"
@@ -4320,14 +4329,21 @@ def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
     return {"gate": result, "gate_error": None}
 
 
+def _steps_to_come(plan, msp, name):
+    lane = next(lane["steps"] for lane in plan["lanes"] if name in lane["steps"])
+    reached = frozenset(lane[: lane.index(name) + 1])
+    return [other for other in plan["msps"][msp]["steps"] if other not in reached]
+
+
 def _checked_alone(plan, tree, name, commit):
     step = _steps_by_name(plan)[name]
     held = _committed_entries(tree["path"], commit)
     own = frozenset(_norm(path) for path in step.get("files") or ())
+    to_come = _files_of(plan, _steps_to_come(plan, tree["msp"], name))
     acceptance = [
         entry
         for entry in step.get("acceptance") or ()
-        if _norm(entry["file"]) in own or _norm(entry["file"]) in held
+        if _norm(entry["file"]) in own or (_norm(entry["file"]) in held and _norm(entry["file"]) not in to_come)
     ]
     return {
         **plan,
@@ -6663,8 +6679,12 @@ def _landed_steps(plan, state, msp):
         step
         for index in _msp_lanes(plan, msp)
         if (state["lanes"].get(str(index)) or {}).get("commit")
-        for step in plan["lanes"][index]["steps"]
+        for step in _committed_names(plan, index, state["lanes"][str(index)])
     )
+
+
+def _committed_names(plan, lane, record):
+    return tuple(row["name"] for row in step_rows(plan, lane, record) if row["state"] == STEP_COMMITTED)
 
 
 def _files_of(plan, names):

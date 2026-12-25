@@ -40,6 +40,13 @@ only when the version changes, so every release changes it.
 - The text a Worker's reply adds to a later prompt is bounded and cleaned of
   NUL bytes, and a Worker command that cannot start fails its Lane instead of
   stopping the run.
+- A Step whose tests could not run is asked about once; when its second reply
+  blames the environment the Step lands and the gate judges it. A Step's
+  check in a file a later Step of the part still has to write waits for the
+  gate. A relock on a Lane that stopped part-way counts only its committed
+  Steps as built.
+- A run built by 0.28.0 cannot be resumed by this release: its briefs differ
+  from the ones this release writes, and `--resume` refuses it with exit 3.
 - `docs/adr/0043`, `0044` and `0045` hold the reasons.
 
 ## 0.28.0 - 2026-12-23
