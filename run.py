@@ -1175,6 +1175,16 @@ def _worker_values(plan, lane, tree, models, run_dir, session_id, template=None,
 
 RETRY_NOTE = "\n\nAn earlier attempt at this work failed: %s. Start again from this clone."
 
+OTHER_APPROACH = "\n\nTake a different approach from that attempt's."
+
+FAILING_CHECKS = (
+    "\n\nThese checks still failed when that attempt ended:\n%s\n\nDo not repeat what was tried: take "
+    "a different approach. If a measured target still cannot be reached, report failed and list that "
+    "check in `checks` with the outcome unreached-target and what you measured."
+)
+
+CHECK_TRIED = "%(check)s measured %(measured)s against a target of %(target)s; tried: %(tried)s"
+
 RETRY_STEM = "retry"
 
 REPAIR_STEM = "repair"
@@ -1182,6 +1192,21 @@ REPAIR_STEM = "repair"
 
 def _attempt_stem(lane, retrying):
     return "%s.%s" % (lane, RETRY_STEM) if retrying else str(lane)
+
+
+def _told_checks(checks):
+    return tuple((CHECK_TRIED % check).replace(NUL, "") for check in checks)
+
+
+def _retry_guidance(returned):
+    checks = (returned or {}).get("checks") or ()
+    if not checks:
+        return OTHER_APPROACH
+    return FAILING_CHECKS % "\n".join("- " + told for told in _told_checks(checks))
+
+
+def _retry_note(judged):
+    return RETRY_NOTE % judged["reason"] + _retry_guidance(judged.get("returned"))
 
 
 def _with_note(values, note):
@@ -2272,7 +2297,11 @@ def dispatch(
                         progress = {**progress, lane: building._replace(session=None, lost=True)}
                         pending = [lane] + pending
                         continue
-                    failure = Failure(turn["reason"], "") if turn["state"] == "failed" else judgement.failure
+                    failure = (
+                        Failure(turn["reason"], _retry_guidance(turn["returned"]))
+                        if turn["state"] == "failed"
+                        else judgement.failure
+                    )
                     if failure is not None and building.failure is None:
                         asked_again = building._replace(failure=failure, lost=False)
                         progress = {
@@ -4496,7 +4525,8 @@ def _repair_reply(plan, repair, tree, settings, note):
     continued = _continued_repair(plan, repair, tree, settings, note, stem)
     if continued["state"] != "failed":
         return continued
-    return _new_repair(plan, repair, tree, settings, note, _attempt_stem(stem, True))
+    told = note if continued["returned"] is None else note + _retry_note(continued)
+    return _new_repair(plan, repair, tree, settings, told, _attempt_stem(stem, True))
 
 
 def _repaired_lane(plan, repair, tree, settings, note):
@@ -5852,13 +5882,14 @@ def _msp_lock(plan, entry, settings, command, models, sandbox, base):
     first = _lock_attempt(plan, entry, settings, command, models, sandbox, base)
     if first["state"] != "failed":
         return first
+    failed = first
     if settings.get("reask_command") and _answered_ok(first):
         continued = _continued_lock(plan, entry, settings, models, sandbox, base, first)
         if continued["state"] != "failed" or _answered_ok(continued):
             return continued
-    return _lock_attempt(
-        plan, entry, settings, command, models, sandbox, base, RETRY_NOTE % first["reason"]
-    )
+        if continued.get("returned") is not None:
+            failed = {**continued, "reason": "%s; %s" % (first["reason"], continued["reason"])}
+    return _lock_attempt(plan, entry, settings, command, models, sandbox, base, _retry_note(failed))
 
 
 def commit_exists(repo, commit):

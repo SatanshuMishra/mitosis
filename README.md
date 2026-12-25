@@ -777,7 +777,10 @@ it under its `referee` list, and the MSP is held back as `referee-reverted`
 and never pushed, with exit 9.
 
 A Lane of one Step whose Worker fails is dispatched once more in a new session,
-told why in the Worker's own notes. Every brief holds one write-set rule: a file outside the write-set
+told why in the Worker's own notes. A failed reply can list its failing checks,
+each with the measured value, the target and what was tried. Every second
+attempt, in the same session or a new one, a repair's and a check-author's
+included, is told that list and asked for a different approach. Every brief holds one write-set rule: a file outside the write-set
 that stands in the way is named in the notes of a failed reply, and only the
 second attempt may change it, a write mitosis keeps and shows to the gate;
 the same rule says a new file outside the write-set is kept only when the

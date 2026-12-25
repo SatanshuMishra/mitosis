@@ -56,6 +56,7 @@ reply = {
     "status": attempt.get("status", "ok"),
     "files_changed": sorted(attempt.get("writes", {})),
     "notes": attempt.get("notes", "done"),
+    **({"checks": attempt["checks"]} if "checks" in attempt else {}),
 }
 prompt = attempt.get("prompt_tokens", 1000)
 print(

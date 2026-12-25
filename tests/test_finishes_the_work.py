@@ -56,6 +56,7 @@ reply = {
     "status": attempt.get("status", "ok"),
     "files_changed": sorted(set(attempt.get("writes", {})) - set(attempt.get("unnamed", ()))),
     "notes": attempt.get("notes", "done"),
+    **({"checks": attempt["checks"]} if "checks" in attempt else {}),
 }
 print(json.dumps({"type": "result", "session_id": SESSION, "result": "done", "structured_output": reply}))
 '''
@@ -218,7 +219,8 @@ class FinishesTheWork(unittest.TestCase):
         self.assertEqual(
             tasks[1][len(tasks[0]) :].strip(),
             "An earlier attempt at this work failed: exit 0 but reported failed: the helper module "
-            "is outside my write-set. Start again from this clone.",
+            "is outside my write-set. Start again from this clone.\n\n"
+            "Take a different approach from that attempt's.",
         )
         self.assertEqual(msp_of(summary, "first")["state"], "shipped")
         self.assertTrue(scratch.pushed("mitosis/first"))
