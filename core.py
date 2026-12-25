@@ -81,6 +81,7 @@ MSP_STATES = (
     "committed",
     "ship-failed",
     "blocked",
+    "partly-built",
     "referee-reverted",
     "gate-failed",
     "parked",

@@ -180,6 +180,13 @@
             "minLength": 1
           }
         },
+        "step_states": {
+          "description": "One row per Step of the Lane, in order, with the Steps that have not started.",
+          "type": "array",
+          "items": {
+            "$ref": "h9-mitosis-state.schema.json#/$defs/step"
+          }
+        },
         "session": {
           "anyOf": [
             {
@@ -475,7 +482,7 @@
       }
     },
     "msp": {
-      "description": "title and body are null unless the branch has been pushed; branch and base are null when the MSP never reached ship, or ship failed before any push.",
+      "description": "title and body are null unless the branch has been pushed; branch and base are null when the MSP never reached ship, or ship failed before any push, except that a partly-built MSP names the branch its committed Steps are on.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -648,6 +655,23 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "partly-built"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "branch": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       ]
     },
@@ -688,6 +712,7 @@
             "referee-reverted",
             "failed",
             "blocked",
+            "partly-built",
             "merge-blocked",
             "parked-limit",
             "parked",
@@ -875,6 +900,22 @@
             "properties": {
               "exit": {
                 "const": 11
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "partly-built"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "exit": {
+                "const": 10
               }
             }
           }

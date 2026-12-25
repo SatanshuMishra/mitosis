@@ -36,6 +36,8 @@ RUNNER_FILE = "runner.pid"
 
 MSP_BLOCKED = "blocked"
 
+MSP_PARTLY_BUILT = "partly-built"
+
 LANE_COMMIT_FAILED = "the Lane's commit failed"
 
 LANE_HELD = "held"
@@ -4021,6 +4023,41 @@ def _msp_record(run_state, msp, **fields):
     return {**run_state, "msps": {**run_state["msps"], str(msp): {**current, **fields}}}
 
 
+PARTLY_BUILT = "%s holds %s; %s%s; pass --resume to continue it"
+
+PARTLY_NOT_STARTED = "; not started: %s"
+
+
+def msp_branch(state, msp):
+    return next(
+        (tree["branch"] for tree in state.get("worktrees") or () if tree["msp"] == msp), None
+    )
+
+
+def _partly_built(plan, msp, state):
+    lanes = state["lanes"]
+    rows = [
+        row
+        for index in _lane_indexes(plan, msp)
+        for row in step_rows(plan, index, lanes.get(str(index)))
+    ]
+    committed = [row for row in rows if row["state"] == STEP_COMMITTED]
+    failed = [row for row in rows if row["state"] == "failed"]
+    if not committed or not failed:
+        return None
+    waiting = [row["name"] for row in rows if row["state"] == STEP_NOT_STARTED]
+    return {
+        "state": MSP_PARTLY_BUILT,
+        "reason": PARTLY_BUILT
+        % (
+            msp_branch(state, msp),
+            ", ".join("%s (%s)" % (row["name"], row["commit"][:12]) for row in committed),
+            "; ".join(STEP_FAILED % (row["name"], row["reason"]) for row in failed),
+            PARTLY_NOT_STARTED % ", ".join(waiting) if waiting else "",
+        ),
+    }
+
+
 def _lane_block(plan, msp, state):
     for index in _lane_indexes(plan, msp):
         lane_state = (state["lanes"].get(str(index)) or {}).get("state")
@@ -4032,7 +4069,7 @@ def _lane_block(plan, msp, state):
             }
         if lane_state != "ok":
             why = (state["lanes"].get(str(index)) or {}).get("reason")
-            return {
+            return _partly_built(plan, msp, state) or {
                 "state": MSP_BLOCKED,
                 "reason": "Lane %d is %s%s" % (index, lane_state, ": %s" % why if why else ""),
             }

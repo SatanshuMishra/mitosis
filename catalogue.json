@@ -807,7 +807,7 @@
           "unit": "none",
           "includes": "The state only.",
           "excludes": "The MSP's reason and pull-request text, which the store never holds.",
-          "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
+          "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; partly-built when at least one Step is committed on its branch and one failed, so nothing was pushed and --resume continues it; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
           "readers": [
             "owner",
             "pipeline"
@@ -820,6 +820,7 @@
             "committed",
             "ship-failed",
             "blocked",
+            "partly-built",
             "referee-reverted",
             "gate-failed",
             "parked"
@@ -1384,6 +1385,20 @@
             ],
             "question": "How many MSPs reached a pull request?"
           },
+          "partly_built": {
+            "type": "integer",
+            "description": "The number of MSPs that ended partly-built: at least one Step committed on the branch and one failed.",
+            "measured_from": "Counted by mitosis as it ran.",
+            "unit": "count",
+            "includes": "This invocation's MSPs in that state.",
+            "excludes": "Other states.",
+            "reading": "0 means none; higher means more.",
+            "readers": [
+              "owner",
+              "pipeline"
+            ],
+            "question": "How many MSPs reached a pull request?"
+          },
           "referee_reverted": {
             "type": "integer",
             "description": "The number of MSPs that ended referee-reverted.",
@@ -1879,7 +1894,7 @@
               "unit": "none",
               "includes": "The state only.",
               "excludes": "The MSP's reason and pull-request text, which the store never holds.",
-              "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
+              "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; partly-built when at least one Step is committed on its branch and one failed, so nothing was pushed and --resume continues it; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1892,6 +1907,7 @@
                 "committed",
                 "ship-failed",
                 "blocked",
+                "partly-built",
                 "referee-reverted",
                 "gate-failed",
                 "parked"

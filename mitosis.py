@@ -57,6 +57,7 @@ MSP_EXIT = {
     run.MSP_UNCHANGED: EXIT_SHIPPED,
     run.MSP_COMMITTED: EXIT_SHIPPED,
     run.MSP_BLOCKED: 11,
+    run.MSP_PARTLY_BUILT: 10,
     "ship-failed": 22,
     run.MSP_REFEREE_REVERTED: EXIT_REFEREE,
     run.MSP_PARKED: 13,
@@ -2115,6 +2116,13 @@ def outcome_lines(plan, state, run_dir, code):
         lines = lines + (
             "Lane %d: %s%s" % (index, record.get("state") or "never ran", " (%s)" % reason if reason else ""),
         )
+        rows = run.step_rows(plan, index, record)
+        if len(rows) > 1:
+            lines = lines + tuple(
+                "  Step %s: %s%s"
+                % (row["name"], row["state"], " at %s" % row["commit"][:12] if row["commit"] else "")
+                for row in rows
+            )
     msp_records = state.get("msps") or {}
     for index in range(len(plan.get("msps") or [])):
         record = msp_records.get(str(index)) or {}
@@ -2138,6 +2146,7 @@ def _lane_summary(plan, state, outputs_kept=True):
             "lane": index,
             "msp": _label(plan, lane["msp"]),
             "steps": list(lane.get("steps") or ()),
+            "step_states": run.step_rows(plan, index, records.get(str(index))),
             "session": None,
             "state": (records.get(str(index)) or {}).get("state"),
             "reason": _whole((records.get(str(index)) or {}).get("reason")),
@@ -2169,7 +2178,9 @@ def _msp_summary(plan, state):
                 "msp": _label(plan, index),
                 "state": record.get("state"),
                 "reason": _whole(record.get("reason")),
-                "branch": shipped.get("branch"),
+                "branch": run.msp_branch(state, index)
+                if record.get("state") == run.MSP_PARTLY_BUILT
+                else shipped.get("branch"),
                 "base": shipped.get("base"),
                 "pull_request": shipped.get("pull_request") or None,
                 "title": shipped.get("title"),
