@@ -147,7 +147,11 @@ class StepSessions(unittest.TestCase):
         self.addCleanup(self.scratch.close)
         first = steps.built("one")
         first = {**first, "writes": {**first["writes"], "helper.py": "value = 2\n"}}
-        summary = self._run(("one", "two"), {"one": [first], "two": [steps.built("two", "one")]}, 0)
+        second = steps.built("two", "one")
+        reading = steps.own_test("two") + "        import helper\n        self.assertEqual(helper.value, 1)\n"
+        second = {**second, "writes": {**second["writes"], steps.test_file("two"): reading}}
+        summary = self._run(("one", "two"), {"one": [first], "two": [second]}, 0)
+        self.assertEqual(self.scratch.walked(), [("fresh", "one"), ("continued", "two")])
         self.assertEqual(summary["msps"][0]["reconcile"]["undeclared"], ["helper.py"])
         self.assertEqual(self.scratch.checked("show", "mitosis/part:helper.py"), "value = 2\n")
         self.assertIn("helper.py", self.scratch.state()["lanes"]["0"]["replayed"])
