@@ -49,6 +49,7 @@ LANE_EXIT = {
     "blocked": 11,
     "merge-blocked": 12,
     run.LANE_PARKED: 13,
+    run.LANE_UNDECIDED: 23,
 }
 
 MSP_EXIT = {
@@ -65,7 +66,7 @@ MSP_EXIT = {
 
 EXIT_HELD = 21
 
-EXIT_SEVERITY = (9, 7, 8, 21, 22, 10, 12, 11, 13, 6, 4)
+EXIT_SEVERITY = (9, 7, 8, 21, 22, 23, 10, 12, 11, 13, 6, 4)
 
 EXIT_MEANING = {
     EXIT_SHIPPED: "every MSP reached shipped, pushed, unchanged or committed; anything reported "
@@ -86,6 +87,8 @@ EXIT_MEANING = {
     LANE_EXIT["merge-blocked"]: "a producer branch would not merge",
     LANE_EXIT[run.LANE_PARKED]: "a Worker stopped at a usage limit; the run is parked: pass "
     "--resume after the limit resets",
+    LANE_EXIT[run.LANE_UNDECIDED]: "a measured target was not reached, and whoever started the run "
+    "must decide what to do about it: decisions holds each measurement",
     EXIT_HELD: "an MSP was held back instead of pushed: an acceptance test fails against the "
     "finished work, the gate could not run, the lock of its checks failed, the repository's hook "
     "refused the whole change, or the work could not be committed",
@@ -2316,6 +2319,39 @@ def _attention(plan, lanes, msps):
     return lines
 
 
+def _decisions(plan, state):
+    records = (state or {}).get("lanes") or {}
+    return [
+        {
+            "msp": _label(plan, lane["msp"]),
+            "lane": index,
+            "steps": [
+                row["name"]
+                for row in run.step_rows(plan, index, records[str(index)])
+                if row["state"] == run.LANE_UNDECIDED
+            ],
+            **check,
+        }
+        for index, lane in enumerate(plan.get("lanes") or [])
+        if (records.get(str(index)) or {}).get("state") == run.LANE_UNDECIDED
+        for check in records[str(index)]["returned"]["checks"]
+    ]
+
+
+DECISION_ATTENTION = {
+    run.UNREACHED_TARGET: "decision needed on Lane %d (%s) of MSP %s, a target was not reached: %s",
+    "failed": "Lane %d (%s) of MSP %s stopped for a decision with this check failing too: %s",
+}
+
+
+def _decision_attention(decisions):
+    return [
+        DECISION_ATTENTION[entry["outcome"]]
+        % (entry["lane"], ", ".join(entry["steps"]), entry["msp"], run.CHECK_TRIED % entry)
+        for entry in decisions
+    ]
+
+
 COUPLING_NAMED = 8
 
 
@@ -2359,6 +2395,7 @@ def summary(plan, state, run_dir, code, referee=None, troubles=()):
     lanes = _lane_summary(plan or {}, state, run_dir is not None)
     msps = _msp_summary(plan or {}, state)
     coupling = _coupling_summary(plan or {})
+    decisions = _decisions(plan or {}, state)
     return {
         "version": core.__version__,
         "plan_id": (plan or {}).get("plan_id"),
@@ -2371,7 +2408,9 @@ def summary(plan, state, run_dir, code, referee=None, troubles=()):
         "referee": referee,
         "findings": findings(state, plan or {}),
         "sandbox": sandbox_of(state),
-        "attention": _lock_attention(state, plan or {})
+        **({"decisions": decisions} if decisions else {}),
+        "attention": _decision_attention(decisions)
+        + _lock_attention(state, plan or {})
         + _attention(plan or {}, lanes, msps)
         + list(troubles)
         + _coupling_attention((plan or {}).get("coupling_review") or []),

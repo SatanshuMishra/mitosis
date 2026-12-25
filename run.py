@@ -44,6 +44,10 @@ LANE_HELD = "held"
 
 LANE_PARKED = "parked-limit"
 
+LANE_UNDECIDED = "needs-decision"
+
+UNREACHED_TARGET = "unreached-target"
+
 STEP_COMMITTED = "committed"
 
 STEP_NOT_STARTED = "not-started"
@@ -802,7 +806,17 @@ def _told(returned):
     return ": %s" % notes.strip() if isinstance(notes, str) and notes.strip() else ""
 
 
+TARGET_UNREACHED = "a measured target was not reached, so someone must decide: %s%s"
+
+
+def misses_a_target(returned):
+    return any(check["outcome"] == UNREACHED_TARGET for check in (returned or {}).get("checks") or ())
+
+
 def lane_verdict(exit_code, returned, errors=()):
+    if misses_a_target(returned):
+        told = "; ".join(_told_checks(returned["checks"]))
+        return LANE_UNDECIDED, TARGET_UNREACHED % (told, _told(returned))
     status = returned.get("status") if returned else None
     if exit_code == 0 and status == "ok":
         return "ok", None
@@ -1461,7 +1475,8 @@ def called_verdict(called):
 
 def _lane_outcome(called):
     judged, why = called_verdict(called)
-    limit = None if judged != "failed" else usage_limit_line(called["stdout"], called["stderr"])
+    stopped = judged == "failed" or (judged == LANE_UNDECIDED and called["exit"] != 0)
+    limit = usage_limit_line(called["stdout"], called["stderr"]) if stopped else None
     return (judged, why) if limit is None else (LANE_PARKED, "usage limit: %s" % limit)
 
 
@@ -1551,12 +1566,15 @@ def _suspects(batch, held, path):
 def _joined_by_its_worker(lane, record, join, meeting):
     paths = ", ".join(sorted(meeting.marked))
     if join is None or record.get("session_id") is None:
-        return "failed", JOIN_UNASKED % paths
+        return {"state": "failed", "reason": JOIN_UNASKED % paths}
     try:
-        state, why = join(lane, record, meeting.marked)
+        state, why, returned = join(lane, record, meeting.marked)
     except (GitError, OSError) as error:
-        return "failed", JOIN_FAILED % (paths, error)
-    return (None, None) if state == "ok" else (state, JOIN_FAILED % (paths, why))
+        return {"state": "failed", "reason": JOIN_FAILED % (paths, error)}
+    if state == "ok":
+        return None
+    measured = {"returned": returned} if state == LANE_UNDECIDED else {}
+    return {"state": state, "reason": JOIN_FAILED % (paths, why), **measured}
 
 
 def _kept_own_tests(marked):
@@ -1588,9 +1606,9 @@ def _landed(plan, lane, tree, record, run_dir, header, join=None):
     try:
         commit, reason, outside = _land(plan, lane, tree, record, run_dir, header)
     except JointMeeting as meeting:
-        state, why = _joined_by_its_worker(lane, record, join, meeting)
-        if state is not None:
-            return {**record, "state": state, "reason": why}
+        refused = _joined_by_its_worker(lane, record, join, meeting)
+        if refused is not None:
+            return {**record, **refused}
         commit, reason, outside = _land_as_joined(plan, lane, tree, record, run_dir, header, meeting)
     if reason is not None:
         return {**record, "state": "failed", "reason": reason}
@@ -1669,6 +1687,10 @@ STEP_FAILS_NOTE = (
 STEP_UNJUDGED = "nothing judged its acceptance tests before the gate: %s"
 
 STEP_FAILED = "the Step %s failed: %s"
+
+STEP_UNDECIDED = "the Step %s needs a decision: %s"
+
+STEP_STOPS = {"failed": STEP_FAILED, LANE_UNDECIDED: STEP_UNDECIDED}
 
 
 def step_row(name, state, commit=None, session_id=None, reason=None):
@@ -1923,8 +1945,8 @@ def _with_step(plan, lane, name, building, judged):
 
 
 def _lane_reason(plan, lane, name, judged):
-    if judged["state"] == "failed" and _several_steps(plan, lane):
-        return STEP_FAILED % (name, judged["reason"])
+    if judged["state"] in STEP_STOPS and _several_steps(plan, lane):
+        return STEP_STOPS[judged["state"]] % (name, judged["reason"])
     return judged["reason"]
 
 
@@ -2072,19 +2094,18 @@ def dispatch(
             "mitosis: Lane %d was asked to join its tests in %s with another Lane's\n"
             % (lane, ", ".join(sorted(marked)))
         )
-        return _lane_outcome(
-            worker_call(
-                build_argv(reask, {**reask_values(values), "prompt": note}),
-                {"template": reask, "values": reask_values(values)},
-                folders["clone"],
-                call_files(
-                    lane_dir,
-                    "%s.%s" % (_step_stem(lane, len(_committed_rows(record))), JOIN_STEM),
-                ),
-                _lane_environ(plan, lane, tree["branch"], env),
-                isolation.worker_confinement(folders, sandbox, env),
-            )
+        called = worker_call(
+            build_argv(reask, {**reask_values(values), "prompt": note}),
+            {"template": reask, "values": reask_values(values)},
+            folders["clone"],
+            call_files(
+                lane_dir,
+                "%s.%s" % (_step_stem(lane, len(_committed_rows(record))), JOIN_STEM),
+            ),
+            _lane_environ(plan, lane, tree["branch"], env),
+            isolation.worker_confinement(folders, sandbox, env),
         )
+        return (*_lane_outcome(called), called["returned"])
 
     with ThreadPoolExecutor(max_workers=cap) as pool:
         while pending or running or held:
@@ -4079,8 +4100,8 @@ def _partly_built(plan, msp, state):
         for row in step_rows(plan, index, lanes.get(str(index)))
     ]
     committed = [row for row in rows if row["state"] == STEP_COMMITTED]
-    failed = [row for row in rows if row["state"] == "failed"]
-    if not committed or not failed:
+    stopped = [row for row in rows if row["state"] in STEP_STOPS]
+    if not committed or not stopped:
         return None
     waiting = [row["name"] for row in rows if row["state"] == STEP_NOT_STARTED]
     return {
@@ -4089,7 +4110,7 @@ def _partly_built(plan, msp, state):
         % (
             msp_branch(state, msp),
             ", ".join("%s (%s)" % (row["name"], row["commit"][:12]) for row in committed),
-            "; ".join(STEP_FAILED % (row["name"], row["reason"]) for row in failed),
+            "; ".join(STEP_STOPS[row["state"]] % (row["name"], row["reason"]) for row in stopped),
             PARTLY_NOT_STARTED % ", ".join(waiting) if waiting else "",
         ),
     }
@@ -4601,6 +4622,12 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
     }
 
 
+REPAIR_STOPS = {
+    "failed": "the repair of Lane %d failed: %s",
+    LANE_UNDECIDED: "the repair of Lane %d needs a decision: %s",
+}
+
+
 def _repair_result(state, lanes, outcomes):
     return {
         "state": {**state, "lanes": lanes},
@@ -4609,9 +4636,9 @@ def _repair_result(state, lanes, outcomes):
             (record["reason"] for _, record in outcomes if record["state"] == LANE_PARKED), None
         ),
         "failed": tuple(
-            "the repair of Lane %d failed: %s" % (lane, record["reason"])
+            REPAIR_STOPS[record["state"]] % (lane, record["reason"])
             for lane, record in outcomes
-            if record["state"] == "failed"
+            if record["state"] in REPAIR_STOPS
         ),
     }
 
@@ -5880,12 +5907,13 @@ def _msp_lock(plan, entry, settings, command, models, sandbox, base):
     if not _holds_referee(slice_paths) and not missing_paths(settings["repo"], base, slice_paths):
         return lock_record("ok", ALREADY_LOCKED % (", ".join(slice_paths), base[:12]), commit=base)
     first = _lock_attempt(plan, entry, settings, command, models, sandbox, base)
-    if first["state"] != "failed":
+    if first["state"] != "failed" or misses_a_target(first.get("returned")):
         return first
     failed = first
     if settings.get("reask_command") and _answered_ok(first):
         continued = _continued_lock(plan, entry, settings, models, sandbox, base, first)
-        if continued["state"] != "failed" or _answered_ok(continued):
+        settled = _answered_ok(continued) or misses_a_target(continued.get("returned"))
+        if continued["state"] != "failed" or settled:
             return continued
         if continued.get("returned") is not None:
             failed = {**continued, "reason": "%s; %s" % (first["reason"], continued["reason"])}

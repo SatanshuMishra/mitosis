@@ -72,7 +72,7 @@ LOCK_MSP = "lock"
 
 SOURCE_KEYS = ("path", "sha256")
 
-LANE_STATES = ("ok", "failed", "blocked", "merge-blocked", "held", "parked-limit")
+LANE_STATES = ("ok", "failed", "blocked", "merge-blocked", "held", "parked-limit", "needs-decision")
 
 MSP_STATES = (
     "shipped",

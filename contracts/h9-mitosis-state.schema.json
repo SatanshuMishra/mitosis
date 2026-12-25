@@ -221,7 +221,8 @@
         "blocked",
         "merge-blocked",
         "held",
-        "parked-limit"
+        "parked-limit",
+        "needs-decision"
       ]
     },
     "counts": {
@@ -926,6 +927,7 @@
             "held",
             "failed",
             "parked-limit",
+            "needs-decision",
             "not-started"
           ]
         },

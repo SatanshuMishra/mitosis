@@ -6,8 +6,7 @@ description: Use when one repository holds two or more changes that touch differ
 # mitosis
 
 mitosis splits work one agent would do serially so several
-agents run at once, and produces pull requests a human can merge without
-finding that the parallelism broke something. A model may produce
+agents run at once, and produces pull requests a human can merge safely. A model may produce
 anything; a model may judge nothing. Every gate in mitosis is a program.
 
 --help describes every flag.
@@ -19,9 +18,8 @@ Use it when all three hold:
 1. Two or more changes are on the table, and at least two of them touch
    different files. Work that shares a file becomes one Lane and runs
    serially inside one branch; only disjoint write-sets buy parallelism.
-2. Each change can name a test that proves it. The gate runs that
-   test; a change with no such
-   test is still built, but the run proves nothing about it and says so.
+2. Each change can name a test that proves it. A change with no such
+   test is still built, and the run says that nothing proves it.
 3. A human reviews each part as its own pull request.
 
 Do not use it when:
@@ -31,14 +29,13 @@ Do not use it when:
   the Lane count before anything spawns.
 - The result must land in the current working tree. Workers build from
   `--feature-branch` and never see uncommitted work. Commit first.
-- Proof needs the whole test suite or a merge; continuous integration on the
-  pull request does that.
+- Proof needs the whole test suite or a merge; the pull request's CI does that.
 
 ## What the caller supplies
 
 mitosis names no model, holds no key and links no SDK. Every model call is a
 subprocess built from the caller's command template. Each template is
-split into argv before its placeholders are substituted, so quotes or newlines in a task stay in one
+split into argv before its placeholders are filled, so a task stays one
 argument, unseen by any shell.
 
 | Flag | Spawns | Placeholders |
@@ -89,7 +86,7 @@ At the lock stage the new modules do not exist yet, so the wrapper exits 1
 when an import fails on a missing module; any other load error stays
 inconclusive.
 
-Two more things every run needs: `--feature-branch`, which must exist and is
+Every run also needs `--feature-branch`, which must exist and is
 what every MSP branches from, and the repository root as the working
 directory, since every path is relative to it, or mitosis refuses to run.
 `--timeout` is deprecated and ignored, mitosis has no wall-clock limit: a command's exit ends every wait, and every
@@ -145,7 +142,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --items plan.json --plan-only
 ```
 
 An `after` naming no Step is fatal; a write-set path not yet made, an empty
-`acceptance` and a non-empty `assumptions` are counted, not fatal. Then run:
+`acceptance` and a non-empty `assumptions` are counted, not fatal. Then:
 
 ```
 python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --items plan.json \
@@ -168,7 +165,7 @@ recorded as the pull request.
 ### Spec: a document
 
 `--spec` takes a document in any format and reaches the plan in stages, so you
-can read its split before any Worker is paid for.
+can read its split before paying any Worker.
 
 `--plan-only` runs one structure dispatch over the whole document, because the
 two fields that join its distant parts, `after` and `contract_group`, cannot
@@ -183,8 +180,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/mitosis.py" --spec docs/specs/search.md --plan-on
   --tier-model top=claude-opus-5
 ```
 
-It persists its Steps and reports the Split shape findings, scalars,
-unclaimed sections and assumptions.
+It persists its Steps and reports Split shape findings, scalars, unclaimed
+sections and assumptions.
 
 No finding stops a run; each is printed, put in its pull request and given an
 exit code.
@@ -199,7 +196,7 @@ where they disagree; the best is persisted, or the Kth with `--pick K`.
 Add `--revise` to the same `--plan-only` command to revise the structure: one
 small dispatch returns a delta, carrying whole Steps only for those it touches.
 
-When the plan reads right, run it with `--resume`, the items run's flags with
+To build it, run with `--resume`, the items run's flags with
 `--spec` in place of `--items`; it plans the persisted Steps and builds.
 
 The report's drift section says whether the document `source` names changed
@@ -314,8 +311,8 @@ resetting its gitlink to the base's, exit 9.
 
 Reconcile compares what the git log says changed against what the Steps
 declared. A write outside the declaration is a finding; a declared path never
-written is one only when the MSP changed nothing. A write into a file another MSP owns is the serious one: merging
-both pull requests as they stand overwrites one with the other. The writing
+written is one only when the MSP changed nothing. A write into a file another MSP owns is serious: merging
+both pull requests overwrites one with the other. The writing
 pull request names it, and it sets the exit code. A repair on a caller-proved head that reaches a file
 of an MSP stacked with this one is reported with the merge order instead,
 unless an MSP built on this one is already pushed.
@@ -325,12 +322,15 @@ unless an MSP built on this one is already pushed.
 Exit 0 means every MSP reached `shipped`, `pushed`, `unchanged` or
 `committed` and no `findings` entry set a code; else it is the most severe
 entry, with its meaning on the report's last line.
-Lanes end `ok`, `failed`, `blocked`, `merge-blocked` or `parked-limit`; MSPs
+Lanes end `ok`, `failed`, `blocked`, `merge-blocked`, `needs-decision` or
+`parked-limit`; MSPs
 end `shipped`, `pushed`, `unchanged`, `committed`, `ship-failed`, `blocked`,
 `partly-built`, `referee-reverted`, `gate-failed` or `parked`. An `unchanged` MSP adds nothing
 to its base, so nothing is pushed and a dependant stacks on that
 base. `merge-blocked` wants a conflict resolved, `blocked` a predecessor
-fixed; both block dependents.
+fixed; both block dependents. `needs-decision`, exit 23, means a Worker
+measured a required target it cannot reach, and is never retried. Whatever the
+exit, put each `decisions` entry to the user before a `--resume`.
 
 Every exit, a refusal, flag error or unexpected error included, ends with one
 JSON object as stdout's last line: the exit code and meaning, each Lane's
@@ -339,7 +339,7 @@ title, body, gate verdict and reconcile findings, and an `attention` list. An
 exit with no run summary holds only its reason, in `attention`. A caller reads that line, not the report. A stop
 signal ends mitosis by that signal, recorded, with no result line.
 
-The run directory keeps the plan, state, Steps, Worker output and worktrees. A Lane's return is a claim; its log there and the
+The run directory keeps the plan, state, Steps, Worker output and worktrees. A Lane's return is a claim; its log and the
 git log are the record.
 
 ## Resuming
@@ -357,8 +357,8 @@ through its recorded commit on the feature branch. A plan that differs from the 
 
 ## Holding the work locally
 
-Pass `--no-push` to build, gate and reconcile every MSP and publish nothing:
-each ends `committed` on its local branch, or `unchanged` when it adds nothing
+Pass `--no-push` to build, gate and reconcile every MSP, publishing nothing: each
+ends `committed` on its local branch, or `unchanged` when it adds nothing
 to its base, and `--pr-command` is refused. Run the project's own checks on
 those branches; `--resume` without `--no-push` ships what was held, and with
 it leaves a `committed` MSP where it is.

@@ -837,6 +837,21 @@ with `http.lowSpeedTime=60` follow any git configuration the caller set, so
 git's dead-peer detection ends a connection whose peer went away instead of
 waiting on it.
 
+A reply can also mark a check as an unreached target: a measured number, such as
+memory, size, speed or coverage, that the Worker cannot bring to its required
+target. mitosis never asks again after such a reply, in the same session or a new
+one. The Lane ends `needs-decision` and lands nothing more, and the run exits 23
+unless a finding listed as more severe, such as a held-back MSP, sets the code.
+The JSON result then has a `decisions` list with one entry per check the reply
+listed: the MSP, the Lane, the Steps that stopped, the check, its outcome, the
+measured value, the target and what was tried. An `attention` line repeats each
+one. Steps committed before it stay on the branch and their MSP ends
+`partly-built`; otherwise the MSP ends `blocked`. Other MSPs carry on. A repair
+that reports one leaves its Lane `ok`: its MSP keeps the gate's verdict and its
+exit code, and the measurements are in its `repair` list. A check-author's are
+in the reason of its failed lock. `--resume` builds the Lane again without being
+told the measurements, so change the target or the brief first.
+
 A Worker that stops at a usage limit leaves its Lane `parked-limit`; Lanes
 not yet dispatched park with it, and their MSPs end `parked`, with exit 13.
 After the limit resets, `--resume` runs every Lane that is not `ok`.

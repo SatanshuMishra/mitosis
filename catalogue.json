@@ -570,7 +570,7 @@
           "unit": "none",
           "includes": "The state only.",
           "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
+          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; needs-decision when its Worker measured a required target it could not reach, so whoever started the run must decide; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
           "readers": [
             "owner",
             "pipeline"
@@ -583,6 +583,7 @@
             "merge-blocked",
             "held",
             "parked-limit",
+            "needs-decision",
             "interrupted"
           ]
         },
@@ -1243,6 +1244,20 @@
             ],
             "question": "How did this invocation's Lanes end?"
           },
+          "needs_decision": {
+            "type": "integer",
+            "description": "The number of Lanes that ended needs-decision.",
+            "measured_from": "Counted by mitosis as it ran.",
+            "unit": "count",
+            "includes": "This invocation's Lanes in that state.",
+            "excludes": "Other states.",
+            "reading": "0 means none; higher means more.",
+            "readers": [
+              "owner",
+              "pipeline"
+            ],
+            "question": "How did this invocation's Lanes end?"
+          },
           "interrupted": {
             "type": "integer",
             "description": "The number of Lanes this invocation dispatched whose Worker was still running when it stopped.",
@@ -1813,7 +1828,7 @@
               "unit": "none",
               "includes": "The state only.",
               "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
+              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; needs-decision when its Worker measured a required target it could not reach, so whoever started the run must decide; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1826,6 +1841,7 @@
                 "merge-blocked",
                 "held",
                 "parked-limit",
+                "needs-decision",
                 "interrupted"
               ]
             },
@@ -2434,7 +2450,7 @@
     {
       "name": "lane_states",
       "question": "How did the Lanes end across runs?",
-      "sql": "SELECT 'ok' AS state, coalesce(sum(lane_states.ok), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'failed' AS state, coalesce(sum(lane_states.failed), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'blocked' AS state, coalesce(sum(lane_states.blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'merge-blocked' AS state, coalesce(sum(lane_states.merge_blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'held' AS state, coalesce(sum(lane_states.held), 0) AS lanes FROM summaries WHERE plugin = 'mitosis'"
+      "sql": "SELECT 'ok' AS state, coalesce(sum(lane_states.ok), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'failed' AS state, coalesce(sum(lane_states.failed), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'blocked' AS state, coalesce(sum(lane_states.blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'merge-blocked' AS state, coalesce(sum(lane_states.merge_blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'held' AS state, coalesce(sum(lane_states.held), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'needs-decision' AS state, coalesce(sum(lane_states.needs_decision), 0) AS lanes FROM summaries WHERE plugin = 'mitosis'"
     },
     {
       "name": "gate_outcomes",

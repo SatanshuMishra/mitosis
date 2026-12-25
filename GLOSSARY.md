@@ -66,7 +66,7 @@ The one commit mitosis lands on an MSP's branch for a Step once its Worker repli
 _Avoid_: lane commit, landing commit
 
 **Partly-built MSP**:
-An MSP with at least one Step committed on its branch and one that failed twice, kept unpushed in the state partly-built so a resume continues at the failed Step.
+An MSP with at least one Step committed on its branch and one that failed twice or missed a measured target, kept unpushed in the state partly-built so a resume continues at the failed Step.
 _Avoid_: half-built part, failed MSP
 
 ## Worker clones
@@ -145,6 +145,14 @@ An MSP with an acceptance test still failing against the finished work after its
 **Parked Lane**:
 A Lane whose Worker stopped at a usage limit, or that was not dispatched after one, recorded parked-limit so a resume runs it.
 _Avoid_: paused Lane, failed Lane
+
+**Unreached target**:
+A check that compares a measured number with a required target, which the Worker measured and could not reach within its brief's rules; the Worker marks it unreached-target in its reply's checks.
+_Avoid_: failed test, flaky check
+
+**Undecided Lane**:
+A Lane whose Worker reported an unreached target, recorded needs-decision and never asked again in that run, whose measurements come back in the result line's decisions list for whoever started the run to decide.
+_Avoid_: failed Lane, parked Lane
 
 **Finding**:
 One entry of the run's findings list: a Lane or MSP result, with its kind and its exit code; every kind but an undeclared write and a foreign write keeps the run from exit 0.

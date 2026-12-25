@@ -48,7 +48,7 @@ SETTLED = {
     "finished": "2026-12-01T10:01:00+00:00",
 }
 
-NO_LANES = {"ok": 0, "failed": 0, "blocked": 0, "merge_blocked": 0, "held": 0, "parked_limit": 0, "interrupted": 0}
+NO_LANES = {"ok": 0, "failed": 0, "blocked": 0, "merge_blocked": 0, "held": 0, "parked_limit": 0, "needs_decision": 0, "interrupted": 0}
 
 WORKER_LINE = 'chosen = {**config.get("all", {}), **config.get("lanes", {}).get(lane, {})}\n'
 

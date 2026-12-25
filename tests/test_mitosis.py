@@ -2331,7 +2331,6 @@ class LaneCycleFusion(unittest.TestCase):
         )
 
     def an_outcome_line_states_the_meaning_of_every_exit_code(self):
-        self.assertNotIn(23, mitosis.EXIT_MEANING)
         for code, meaning in mitosis.EXIT_MEANING.items():
             with self.subTest(code=code):
                 lines = mitosis.outcome_lines({"plan_id": "p"}, None, "/run", code)
