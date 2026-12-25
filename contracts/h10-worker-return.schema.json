@@ -28,6 +28,49 @@
     "notes": {
       "type": "string",
       "maxLength": 200
+    },
+    "checks": {
+      "description": "Every check that still fails; unreached-target marks a measured number the Worker cannot bring to its required target, which ends the Lane for a decision instead of another attempt.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check",
+          "outcome",
+          "measured",
+          "target",
+          "tried"
+        ],
+        "properties": {
+          "check": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "outcome": {
+            "enum": [
+              "failed",
+              "unreached-target"
+            ]
+          },
+          "measured": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "tried": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      }
     }
   }
 }

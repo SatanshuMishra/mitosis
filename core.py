@@ -109,7 +109,14 @@ RETURN_CONTRACT = (
     "Return your reply as structured output meeting the Worker return schema %s, "
     'shaped {"status":"ok"|"failed","files_changed":["path",...],'
     '"notes":"<=%d chars"}, with notes at most %d characters; it is read from '
-    "structured_output, never from a last JSON line." % (RETURN_SCHEMA, NOTES_CAP, NOTES_CAP)
+    "structured_output, never from a last JSON line. When you report failed, also list every "
+    "check that still fails in `checks`, each shaped "
+    '{"check":"its id or name","outcome":"failed"|"unreached-target","measured":"the value you '
+    'observed, with its unit","target":"the value required","tried":"what you did to make it '
+    'pass"}. Use the outcome unreached-target only for a check that compares a measured number, '
+    "such as memory, size, speed or coverage, with a required target, when you measured it and "
+    "cannot reach the target within this brief's rules; never for a failing test assertion, a "
+    "crash, or a build or lint failure." % (RETURN_SCHEMA, NOTES_CAP, NOTES_CAP)
 )
 
 FLAG_NAMES = (
