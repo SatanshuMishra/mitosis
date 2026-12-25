@@ -1724,6 +1724,14 @@ def shape_lines(items, shared_files=()):
     ) + (scalar_text(shape.scalars(items, shared_files)),)
 
 
+def fused_lane_lines(plan):
+    return shape.fused_lane_notices(
+        plan.get("items") or [],
+        tuple(lane["steps"] for lane in plan.get("lanes") or ()),
+        plan.get("shared_files") or (),
+    )
+
+
 def empty_manifests(items):
     return [gap for gap in shape.manifest_gaps(items) if gap["reached"] == 0]
 
@@ -2449,7 +2457,7 @@ def report(plan, state, decomposed, root, run_dir, code, from_items, decisions=N
         decision_lines(decisions, from_items, root),
         constraint_lines(decomposed, from_items),
         drift_lines(steps, root),
-        shape_lines(steps.get("items") or [], steps.get("shared_files")),
+        shape_lines(steps.get("items") or [], steps.get("shared_files")) + fused_lane_lines(steps),
         split_lines(plan, state),
         gate_lines(plan, state),
         reconcile_lines(plan, state),
@@ -2662,6 +2670,7 @@ def run_stages(args, repo, root, models, charter, graph, run_dir):
     run.write_json(os.path.join(run_dir, ITEMS_FILE), items)
     if plan.get("msps"):
         made_trees_root(trees_root_of(args, root))
+        _print(fused_lane_lines(plan))
         state, failure = execute(args, plan, models, run_dir, repo, root, base)
     else:
         run.write_json(os.path.join(run_dir, run.PLAN_FILE), plan)

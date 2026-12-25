@@ -171,7 +171,11 @@ MSP's branch, with the subject `<type>(<scope>): <step>`, from `--pr-type` and
 sentence of the Step's task as the body. A Step without an acceptance test
 lands on its ok reply. A Lane of one Step runs its tests at the gate alone.
 Steps share a Lane exactly when they share a file other than a joint test
-file, described under "Test files several Steps add to".
+file, described under "Test files several Steps add to". When a Lane holds
+Steps of several planned parts, which are Steps with different `msp` tags or
+untagged ones, mitosis prints one line before the first Worker starts. It
+names the parts and what joined them: each shared file with its Steps, an
+`after` chain or a contract group. The report's Split shape section repeats it.
 
 The next Step's turn continues the same session, through `--reask-command`, in
 the same clone. It gets a new session, in a clone of the branch that holds the
