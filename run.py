@@ -3385,6 +3385,34 @@ def changed_files(tree, head, base, exclude=()):
     return sorted(dict.fromkeys(names))
 
 
+DIFF_STATUSES = (("changed", "MT"), ("new", "A"), ("removed", "D"))
+
+
+def _file_change(kind, counted):
+    added, removed, path = counted.split("\t", 2)
+    binary = added == "-"
+    return {
+        "path": path,
+        "kind": kind,
+        "added": 0 if binary else int(added),
+        "removed": 0 if binary else int(removed),
+    }
+
+
+def file_changes(tree, base, head):
+    settings = (*HISTORY_SETTINGS, "diff", "--numstat", "-z", "--no-renames", "--ignore-submodules=all")
+    try:
+        return tuple(
+            _file_change(kind, counted)
+            for kind, statuses in DIFF_STATUSES
+            for counted in git_paths(
+                [*settings, "--diff-filter=" + statuses, "%s...%s" % (base, head)], tree, env=PINNED_GIT
+            )
+        )
+    except GitError:
+        return ()
+
+
 def msp_owner_of(plan, path):
     normalized = _norm(path)
     for index, msp in enumerate(plan.get("msps") or []):
@@ -4038,7 +4066,16 @@ def ship(
         )
     os.makedirs(log_dir, exist_ok=True)
     facts = pr_facts.facts(
-        header, plan, msp, gate_result, gate_error, findings, exception, foreign, proven_head
+        header,
+        plan,
+        msp,
+        gate_result,
+        gate_error,
+        findings,
+        exception,
+        foreign,
+        proven_head,
+        file_changes(tree, base, head),
     )
     try:
         title, body = pr_facts.render(

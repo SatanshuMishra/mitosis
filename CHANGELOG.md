@@ -3,6 +3,19 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.30.0 - 2026-12-25
+
+- The Testing table of an MSP's pull request gains a `Test files` row that
+  says what the MSP did to the test files between its base and its head: how
+  many it changed, with the lines added and removed, how many are new, with
+  their lines, and how many it removed. An MSP that changes no test file gets
+  no row. Before, a reader could not see from the pull request whether its
+  tests went into existing files or new ones.
+- The row is told only where the table has room: a table it would take past
+  twelve rows or 250 words is left as it is, so no acceptance result is
+  folded away for it. A count git cannot make leaves the row out and the
+  pull request opens without it.
+
 ## 0.29.0 - 2026-12-25
 
 - A Lane is built one Step a turn. The same Worker session is asked for each

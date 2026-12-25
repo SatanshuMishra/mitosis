@@ -6,6 +6,7 @@ from collections import Counter
 
 import core
 import handoff
+import referee
 import shape
 
 SENTENCE_END = re.compile(r"[.?!](?= |$)")
@@ -23,6 +24,8 @@ CHANGE_LINE_LIMIT = 12
 CHANGE_WORD_LIMIT = 300
 
 TESTING_ROW_LIMIT = 12
+
+TESTING_WORD_LIMIT = 250
 
 TITLE_RULE = "#/properties/title"
 
@@ -293,6 +296,53 @@ def _proven_head_row(proven_head, gated):
     }
 
 
+def _line_total(entries, key):
+    return sum(entry[key] for entry in entries)
+
+
+def _changed_clause(entries):
+    added, removed = _line_total(entries, "added"), _line_total(entries, "removed")
+    lines = (
+        "%s added" % _counted(added, "line", "lines") if added else "",
+        "%s removed" % (removed if added else _counted(removed, "line", "lines")) if removed else "",
+    )
+    told = " and ".join(part for part in lines if part)
+    return "%d changed%s" % (len(entries), ", " + told if told else "")
+
+
+def _new_clause(entries):
+    added = _line_total(entries, "added")
+    return "%d new%s" % (len(entries), ", " + _counted(added, "line", "lines") if added else "")
+
+
+def _removed_clause(entries):
+    return "%d removed" % len(entries)
+
+
+TEST_FILE_CLAUSES = (("changed", _changed_clause), ("new", _new_clause), ("removed", _removed_clause))
+
+
+def _test_files_rows(file_changes):
+    touched = tuple(entry for entry in file_changes if referee.is_test_file(entry["path"]))
+    grouped = tuple(
+        (clause, tuple(entry for entry in touched if entry["kind"] == kind))
+        for kind, clause in TEST_FILE_CLAUSES
+    )
+    told = "; ".join(clause(entries) for clause, entries in grouped if entries)
+    return [{"check": "Test files", "result": told}] if told else []
+
+
+def _testing_words(rows):
+    return sum(len(cell.split()) for row in rows for cell in (row["check"], row["result"]))
+
+
+def _with_test_files(testing, closing, file_changes):
+    last = len(testing) - len(closing)
+    told = testing[:last] + _test_files_rows(file_changes) + testing[last:]
+    fits = len(told) <= TESTING_ROW_LIMIT and _testing_words(told) <= TESTING_WORD_LIMIT
+    return told if fits else testing
+
+
 def _closing(gate_result, gate_error, proven_head):
     gated = (gate_result or {}).get("commit") or ""
     return ([GATE_FAILED] if gate_error else []) + (
@@ -461,9 +511,11 @@ def facts(
     exception=None,
     foreign=(),
     proven_head=None,
+    file_changes=(),
 ):
-    testing = _testing(
-        plan, msp, _outcomes(gate_result), _folded, _closing(gate_result, gate_error, proven_head)
+    closing = _closing(gate_result, gate_error, proven_head)
+    testing = _with_test_files(
+        _testing(plan, msp, _outcomes(gate_result), _folded, closing), closing, file_changes
     )
     tradeoffs = _tradeoffs(plan, msp, findings, exception, foreign)
     return {

@@ -62,6 +62,10 @@ def first_gate(outcome="pass"):
     }
 
 
+def change(path, kind, added, removed):
+    return {"path": path, "kind": kind, "added": added, "removed": removed}
+
+
 def child_env():
     return {
         key: value
@@ -332,6 +336,95 @@ class Facts(unittest.TestCase):
                     "the rest are not proven",
                 },
             ],
+        )
+
+    def the_test_files_row_counts_what_the_part_did_to_them(self):
+        import handoff
+        import pr_facts
+
+        edited = change("tests/test_a.py", "changed", 100, 400)
+        cases = (
+            (
+                "every clause",
+                (
+                    edited,
+                    change("src/b.test.ts", "changed", 20, 0),
+                    change("web/__tests__/c.js", "changed", 0, 80),
+                    change("e2e/d.ts", "new", 300, 0),
+                    change("calc_test.go", "new", 10, 0),
+                    change("spec/e.rb", "removed", 0, 90),
+                    change("src/calc.py", "new", 999, 0),
+                ),
+                "3 changed, 120 lines added and 480 removed; 2 new, 310 lines; 1 removed",
+            ),
+            ("only changed", (edited,), "1 changed, 100 lines added and 400 removed"),
+            ("only new", (change("test/a.c", "new", 1, 0),), "1 new, 1 line"),
+            ("only removed", (change("a.spec.ts", "removed", 0, 9),), "1 removed"),
+            ("nothing changed", (change("test_a.py", "new", 5, 0), change("test_b.py", "removed", 0, 5)), "1 new, 5 lines; 1 removed"),
+            ("only additions", (change("integration_test/a.dart", "changed", 1, 0),), "1 changed, 1 line added"),
+            ("only deletions", (change("test_a.py", "changed", 0, 7),), "1 changed, 7 lines removed"),
+            ("a changed binary", (change("tests/a.png", "changed", 0, 0),), "1 changed"),
+            ("a binary beside text", (edited, change("tests/a.png", "changed", 0, 0)), "2 changed, 100 lines added and 400 removed"),
+            ("a new binary", (change("tests/a.png", "new", 0, 0),), "1 new"),
+            ("a name in capitals", (change("Tests/A_TEST.PY", "new", 1, 0),), "1 new, 1 line"),
+            ("a folder the referee calls tests", (change("pkg/testdata/a.json", "new", 1, 0),), "1 new, 1 line"),
+        )
+        for name, changes, expected in cases:
+            with self.subTest(name):
+                result = pr_facts.facts(HEADER, first_plan(), 0, first_gate(), file_changes=changes)
+                self.assertEqual(result["testing"][-1], {"check": "Test files", "result": expected})
+                self.assertEqual(handoff.errors("h15-pr-fields", result), ())
+
+    def a_part_that_changes_no_test_file_gets_no_test_files_row(self):
+        import pr_facts
+
+        untouched = pr_facts.facts(HEADER, first_plan(), 0, first_gate())
+        for path in ("src/calc.py", "contest/x.py", "docs/testing.md", "src/tests"):
+            with self.subTest(path):
+                changes = (change(path, "changed", 1, 1),)
+                self.assertEqual(
+                    pr_facts.facts(HEADER, first_plan(), 0, first_gate(), file_changes=changes), untouched
+                )
+
+    def the_test_files_row_is_told_only_where_the_table_has_room(self):
+        import handoff
+        import pr_facts
+
+        row = {"check": "Test files", "result": "1 new, 5 lines"}
+        changes = (change("tests/t.py", "new", 5, 0),)
+
+        def untested(count):
+            names = ["s%d" % number for number in range(count)]
+            return plan_of(
+                [{"label": "m", "steps": names}],
+                [{"name": name, "task": "Do %s." % name, "files": [name], "acceptance": []} for name in names],
+            )
+
+        def worded(words):
+            name = " ".join(["word"] * words)
+            tests = [{"file": "t%d.dart" % number, "test": name} for number in range(10)]
+            return plan_of(
+                [{"label": "m", "steps": ["a"]}],
+                [{"name": "a", "task": "Do a.", "files": ["a"], "acceptance": tests}],
+            )
+
+        for name, plan, told in (
+            ("eleven rows", untested(11), True),
+            ("twelve rows", untested(12), False),
+            ("246 words", worded(16), True),
+            ("256 words", worded(17), False),
+        ):
+            with self.subTest(name):
+                without = pr_facts.facts(HEADER, plan, 0)["testing"]
+                result = pr_facts.facts(HEADER, plan, 0, file_changes=changes)
+                self.assertEqual(result["testing"], without + [row] if told else without)
+                self.assertEqual(handoff.errors("h15-pr-fields", result), ())
+        failed = pr_facts.facts(
+            HEADER, untested(12), 0, {"commit": GATED}, gate_error="boom", proven_head="2" * 40, file_changes=changes
+        )
+        self.assertEqual(
+            [entry["check"] for entry in failed["testing"]],
+            ["Steps with no acceptance test", "Test files", "Acceptance gate", "Proven head"],
         )
 
     def the_probe_states_the_worst_case(self):
