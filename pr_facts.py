@@ -25,6 +25,8 @@ CHANGE_WORD_LIMIT = 300
 
 TESTING_ROW_LIMIT = 12
 
+TESTING_WORD_LIMIT = 250
+
 TITLE_RULE = "#/properties/title"
 
 CONNECTORS = ("and", "or", "the", "a", "an", "of", "to", "with", "for", "in", "on")
@@ -55,12 +57,6 @@ UNJUDGED = "Not run: the gate did not judge it"
 CLASSED = "Not run: the caller classed it %s, so no run judged it"
 
 NO_ACCEPTANCE = "Not run: the Step names no acceptance test"
-
-WORST_TEST_CHANGES = tuple(
-    {"path": "tests/probe", "kind": kind, "added": 1, "removed": 1}
-    for kind in ("changed", "new", "removed")
-    for _ in range(2)
-)
 
 GATE_FAILED = {"check": "Acceptance gate", "result": "Not run: the gate could not run"}
 
@@ -336,9 +332,20 @@ def _test_files_rows(file_changes):
     return [{"check": "Test files", "result": told}] if told else []
 
 
-def _closing(gate_result, gate_error, proven_head, file_changes):
+def _testing_words(rows):
+    return sum(len(cell.split()) for row in rows for cell in (row["check"], row["result"]))
+
+
+def _with_test_files(testing, closing, file_changes):
+    last = len(testing) - len(closing)
+    told = testing[:last] + _test_files_rows(file_changes) + testing[last:]
+    fits = len(told) <= TESTING_ROW_LIMIT and _testing_words(told) <= TESTING_WORD_LIMIT
+    return told if fits else testing
+
+
+def _closing(gate_result, gate_error, proven_head):
     gated = (gate_result or {}).get("commit") or ""
-    return _test_files_rows(file_changes) + ([GATE_FAILED] if gate_error else []) + (
+    return ([GATE_FAILED] if gate_error else []) + (
         [_proven_head_row(proven_head, gated)]
         if proven_head is not None and proven_head != gated
         else []
@@ -506,8 +513,10 @@ def facts(
     proven_head=None,
     file_changes=(),
 ):
-    closing = _closing(gate_result, gate_error, proven_head, file_changes)
-    testing = _testing(plan, msp, _outcomes(gate_result), _folded, closing)
+    closing = _closing(gate_result, gate_error, proven_head)
+    testing = _with_test_files(
+        _testing(plan, msp, _outcomes(gate_result), _folded, closing), closing, file_changes
+    )
     tradeoffs = _tradeoffs(plan, msp, findings, exception, foreign)
     return {
         **_base(header, plan, msp),
@@ -517,10 +526,7 @@ def facts(
 
 
 def probe_facts(header, plan, msp):
-    closing = _test_files_rows(WORST_TEST_CHANGES) + [
-        GATE_FAILED,
-        _proven_head_row(PROBE_COMMIT, PROBE_COMMIT),
-    ]
+    closing = [GATE_FAILED, _proven_head_row(PROBE_COMMIT, PROBE_COMMIT)]
     return {
         **_base(header, plan, msp),
         "testing": _testing(plan, msp, lambda name, entry: {"outcome": "pass"}, _probe_folded, closing),

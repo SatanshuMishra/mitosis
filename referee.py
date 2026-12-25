@@ -37,7 +37,7 @@ IN_TESTS = (
 
 TEST_SEGMENTS = frozenset(("test", "tests", "__tests__", "spec", "specs", "e2e", "testdata"))
 
-TEST_FILE_FOLDERS = frozenset(("test", "tests", "__tests__", "spec", "e2e", "integration_test"))
+TEST_FILE_FOLDERS = TEST_SEGMENTS | frozenset(("integration_test",))
 
 TEST_FILE_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*")
 

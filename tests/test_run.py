@@ -1779,6 +1779,7 @@ class Reconcile(RepoCase):
                 ("tests/old.png", "changed", 0, 0),
             ],
         )
+        self.assertEqual(run.file_changes(self.repo, "main", "no-such-branch"), ())
 
     def referee_writes_come_from_the_net_difference(self):
         self.seed_existing("tests/test_locked.py", "import unittest\n")

@@ -366,6 +366,8 @@ class Facts(unittest.TestCase):
             ("a changed binary", (change("tests/a.png", "changed", 0, 0),), "1 changed"),
             ("a binary beside text", (edited, change("tests/a.png", "changed", 0, 0)), "2 changed, 100 lines added and 400 removed"),
             ("a new binary", (change("tests/a.png", "new", 0, 0),), "1 new"),
+            ("a name in capitals", (change("Tests/A_TEST.PY", "new", 1, 0),), "1 new, 1 line"),
+            ("a folder the referee calls tests", (change("pkg/testdata/a.json", "new", 1, 0),), "1 new, 1 line"),
         )
         for name, changes, expected in cases:
             with self.subTest(name):
@@ -384,30 +386,46 @@ class Facts(unittest.TestCase):
                     pr_facts.facts(HEADER, first_plan(), 0, first_gate(), file_changes=changes), untouched
                 )
 
-    def the_test_files_row_counts_inside_the_row_limit(self):
+    def the_test_files_row_is_told_only_where_the_table_has_room(self):
         import handoff
         import pr_facts
 
         row = {"check": "Test files", "result": "1 new, 5 lines"}
         changes = (change("tests/t.py", "new", 5, 0),)
-        for steps, rows in ((11, 12), (12, 2)):
-            with self.subTest(steps):
-                names = ["s%d" % number for number in range(steps)]
-                plan = plan_of(
-                    [{"label": "m", "steps": names}],
-                    [{"name": name, "task": "Do %s." % name, "files": [name], "acceptance": []} for name in names],
-                )
-                self.assertEqual(len(pr_facts.facts(HEADER, plan, 0)["testing"]), steps)
+
+        def untested(count):
+            names = ["s%d" % number for number in range(count)]
+            return plan_of(
+                [{"label": "m", "steps": names}],
+                [{"name": name, "task": "Do %s." % name, "files": [name], "acceptance": []} for name in names],
+            )
+
+        def worded(words):
+            name = " ".join(["word"] * words)
+            tests = [{"file": "t%d.dart" % number, "test": name} for number in range(10)]
+            return plan_of(
+                [{"label": "m", "steps": ["a"]}],
+                [{"name": "a", "task": "Do a.", "files": ["a"], "acceptance": tests}],
+            )
+
+        for name, plan, told in (
+            ("eleven rows", untested(11), True),
+            ("twelve rows", untested(12), False),
+            ("246 words", worded(16), True),
+            ("256 words", worded(17), False),
+        ):
+            with self.subTest(name):
+                without = pr_facts.facts(HEADER, plan, 0)["testing"]
                 result = pr_facts.facts(HEADER, plan, 0, file_changes=changes)
-                self.assertEqual((len(result["testing"]), result["testing"][-1]), (rows, row))
+                self.assertEqual(result["testing"], without + [row] if told else without)
                 self.assertEqual(handoff.errors("h15-pr-fields", result), ())
-                failed = pr_facts.facts(
-                    HEADER, plan, 0, {"commit": GATED}, gate_error="boom", proven_head="2" * 40, file_changes=changes
-                )
-                self.assertEqual(
-                    [entry["check"] for entry in failed["testing"]],
-                    ["Steps with no acceptance test", "Test files", "Acceptance gate", "Proven head"],
-                )
+        failed = pr_facts.facts(
+            HEADER, untested(12), 0, {"commit": GATED}, gate_error="boom", proven_head="2" * 40, file_changes=changes
+        )
+        self.assertEqual(
+            [entry["check"] for entry in failed["testing"]],
+            ["Steps with no acceptance test", "Test files", "Acceptance gate", "Proven head"],
+        )
 
     def the_probe_states_the_worst_case(self):
         import pr_facts
@@ -418,10 +436,6 @@ class Facts(unittest.TestCase):
             [
                 {"check": "tests/t.py::one", "result": "passes against the finished work"},
                 {"check": "b", "result": "Not run: the Step names no acceptance test"},
-                {
-                    "check": "Test files",
-                    "result": "2 changed, 2 lines added and 2 removed; 2 new, 2 lines; 2 removed",
-                },
                 {"check": "Acceptance gate", "result": "Not run: the gate could not run"},
                 {
                     "check": "Proven head",

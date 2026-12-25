@@ -3401,13 +3401,16 @@ def _file_change(kind, counted):
 
 def file_changes(tree, base, head):
     settings = (*HISTORY_SETTINGS, "diff", "--numstat", "-z", "--no-renames", "--ignore-submodules=all")
-    return tuple(
-        _file_change(kind, counted)
-        for kind, statuses in DIFF_STATUSES
-        for counted in git_paths(
-            [*settings, "--diff-filter=" + statuses, "%s...%s" % (base, head)], tree, env=PINNED_GIT
+    try:
+        return tuple(
+            _file_change(kind, counted)
+            for kind, statuses in DIFF_STATUSES
+            for counted in git_paths(
+                [*settings, "--diff-filter=" + statuses, "%s...%s" % (base, head)], tree, env=PINNED_GIT
+            )
         )
-    )
+    except GitError:
+        return ()
 
 
 def msp_owner_of(plan, path):

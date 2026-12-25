@@ -11,8 +11,10 @@ only when the version changes, so every release changes it.
   their lines, and how many it removed. An MSP that changes no test file gets
   no row. Before, a reader could not see from the pull request whether its
   tests went into existing files or new ones.
-- The row counts inside the table's limit of twelve rows, so a table already
-  at the limit folds into its totals.
+- The row is told only where the table has room: a table it would take past
+  twelve rows or 250 words is left as it is, so no acceptance result is
+  folded away for it. A count git cannot make leaves the row out and the
+  pull request opens without it.
 
 ## 0.29.0 - 2026-12-25
 
