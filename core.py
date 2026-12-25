@@ -1445,6 +1445,20 @@ def _brief(
     return {**partial, "text": brief_text(partial)}
 
 
+def steps_brief(brief, names):
+    leaves = [leaf for leaf in brief["steps"] if leaf["name"] in names]
+    if len(leaves) == len(brief["steps"]):
+        return brief
+    edited = frozenset(path for leaf in leaves for path in leaf["edit"])
+    partial = {
+        **{key: value for key, value in brief.items() if key != "text"},
+        "steps": leaves,
+        "spec": brief_spec(leaves),
+        **({"joint": [path for path in brief["joint"] if path in edited]} if brief.get("joint") else {}),
+    }
+    return {**partial, "text": brief_text(partial)}
+
+
 def lane_joint_tests(items, lanes, owners):
     joint = joint_tests(items)
     written = tuple(frozenset(path for i in lane for path in _files(items[i]) if path in joint) for lane in lanes)

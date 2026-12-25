@@ -128,6 +128,10 @@ def remove_lane_folders(folders):
         _remove_left(folders[key])
 
 
+def discard_kept_tests(folders):
+    _remove_left(folders["kept"])
+
+
 def discard_landed_folders(folders):
     try:
         remove_lane_folders(folders)
@@ -272,6 +276,10 @@ def refuse_overlapping_writes(run_dir, writes, repo=None, trees_root=None):
 
 def transcript_folder(home, clone):
     return os.path.join(home, ".claude", "projects", TRANSCRIPT_KEY.sub("-", os.path.realpath(clone)))
+
+
+def session_transcript(home, clone, session):
+    return os.path.join(transcript_folder(home, clone), session + ".jsonl")
 
 
 def sandbox_profile(allowed, pinned=(), mark=None):

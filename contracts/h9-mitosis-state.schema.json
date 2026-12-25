@@ -857,6 +857,55 @@
         }
       }
     },
+    "step": {
+      "description": "One Step of a Lane. A state record lists the Steps that settled, in order; a Step absent from it has not started.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "state",
+        "commit",
+        "session_id",
+        "reason"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "committed",
+            "held",
+            "failed",
+            "parked-limit",
+            "not-started"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/commit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "lane": {
       "type": "object",
       "additionalProperties": false,
@@ -1041,6 +1090,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/foreign_write"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
           }
         }
       }
