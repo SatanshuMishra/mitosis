@@ -3,6 +3,7 @@ import collections
 import contextlib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 import queue
@@ -36,11 +37,25 @@ RUNNER_FILE = "runner.pid"
 
 MSP_BLOCKED = "blocked"
 
+MSP_PARTLY_BUILT = "partly-built"
+
 LANE_COMMIT_FAILED = "the Lane's commit failed"
 
 LANE_HELD = "held"
 
 LANE_PARKED = "parked-limit"
+
+LANE_UNDECIDED = "needs-decision"
+
+UNREACHED_TARGET = "unreached-target"
+
+STEP_COMMITTED = "committed"
+
+STEP_NOT_STARTED = "not-started"
+
+SUMMARY_MARK = "compact_boundary"
+
+CONTEXT_SHARE = 0.5
 
 MSP_PARKED = "parked"
 
@@ -122,6 +137,8 @@ LANE_RECORD_KEYS = (
     "seed_seconds",
     "output_tail",
 )
+
+OUTSIDE_KEYS = ("replayed", "unreplayed", "left_out", "ignored", "foreign_writes")
 
 MAX_OUTPUT = 4000
 NUL = "\0"
@@ -591,7 +608,7 @@ def build_argv(template, values):
         if key not in values:
             return match.group(0)
         value = values[key]
-        return "" if value is None else str(value)
+        return "" if value is None else str(value).replace(NUL, "")
 
     return [PLACEHOLDER.sub(fill, argument) for argument in shlex.split(template)]
 
@@ -752,6 +769,9 @@ def call_files(folder, stem):
     }
 
 
+WORKER_UNLAUNCHED = "mitosis could not run the Worker's command: %s"
+
+
 def _called(code, out, err, first=None):
     returned, errors = read_return(out)
     return {
@@ -764,8 +784,23 @@ def _called(code, out, err, first=None):
     }
 
 
+def _unlaunched(error, out, err, first=None):
+    return {
+        "exit": None,
+        "returned": None,
+        "errors": (),
+        "stdout": out,
+        "stderr": err,
+        "first_exit": first,
+        "launch_error": WORKER_UNLAUNCHED % error,
+    }
+
+
 def worker_call(argv, reask, cwd, files, env=None, sandbox=None):
-    code = run_command(argv, cwd, files["out"], files["err"], env, sandbox)
+    try:
+        code = run_command(argv, cwd, files["out"], files["err"], env, sandbox)
+    except (OSError, ValueError) as error:
+        return _unlaunched(error, files["out"], files["err"])
     first = _called(code, files["out"], files["err"])
     if first["returned"] is not None or usage_limit_line(files["out"], files["err"]) is not None:
         return first
@@ -773,7 +808,10 @@ def worker_call(argv, reask, cwd, files, env=None, sandbox=None):
         reask["template"],
         {**reask["values"], "prompt": handoff.reask_prompt(WORKER_RETURN, first["errors"])},
     )
-    code = run_command(again, cwd, files["reask_out"], files["reask_err"], env, sandbox)
+    try:
+        code = run_command(again, cwd, files["reask_out"], files["reask_err"], env, sandbox)
+    except (OSError, ValueError) as error:
+        return _unlaunched(error, files["reask_out"], files["reask_err"], first["exit"])
     return _called(code, files["reask_out"], files["reask_err"], first["exit"])
 
 
@@ -790,7 +828,17 @@ def _told(returned):
     return ": %s" % notes.strip() if isinstance(notes, str) and notes.strip() else ""
 
 
+TARGET_UNREACHED = "a measured target was not reached, so someone must decide: %s%s"
+
+
+def misses_a_target(returned):
+    return any(check["outcome"] == UNREACHED_TARGET for check in (returned or {}).get("checks") or ())
+
+
 def lane_verdict(exit_code, returned, errors=()):
+    if misses_a_target(returned):
+        told = "; ".join(_told_checks(returned["checks"]))
+        return LANE_UNDECIDED, TARGET_UNREACHED % (told, _told(returned))
     status = returned.get("status") if returned else None
     if exit_code == 0 and status == "ok":
         return "ok", None
@@ -1071,7 +1119,7 @@ def _lane_environ(plan, lane, branch, env):
 
 
 def output_tail(called, max_output):
-    if called["returned"] is not None:
+    if called["returned"] is not None or not os.path.isfile(called["stdout"]):
         return None
     with open(called["stdout"], encoding="utf-8", errors="replace") as handle:
         text = handle.read()
@@ -1125,10 +1173,10 @@ def _cross_producers(plan, lane, producers, trees, records):
     )
 
 
-def templated_task(plan, lane, label, template):
-    brief = plan["briefs"][lane]
+def templated_task(plan, lane, label, template, names=None):
+    brief = _named_brief(plan, lane, names)
     rendered = (
-        template.replace("{cluster}", ", ".join(plan["lanes"][lane]["steps"]))
+        template.replace("{cluster}", ", ".join(names or plan["lanes"][lane]["steps"]))
         .replace("{spec}", core.whole_spec(brief["steps"]))
         .replace("{tier}", str(plan["lanes"][lane].get("tier") or ""))
         .replace("{contract}", core.RETURN_CONTRACT)
@@ -1136,12 +1184,17 @@ def templated_task(plan, lane, label, template):
     return "Lane %d of MSP %s\n%s" % (lane, label, rendered)
 
 
-def _worker_values(plan, lane, tree, models, run_dir, session_id, template=None):
+def _named_brief(plan, lane, names):
     brief = plan["briefs"][lane]
+    return brief if names is None else core.steps_brief(brief, names)
+
+
+def _worker_values(plan, lane, tree, models, run_dir, session_id, template=None, names=None):
+    brief = _named_brief(plan, lane, names)
     tier = plan["lanes"][lane].get("tier")
     label = tree.get("label") or tree["msp"]
     return {
-        "task": brief["text"] if template is None else templated_task(plan, lane, label, template),
+        "task": brief["text"] if template is None else templated_task(plan, lane, label, template, names),
         "model": (models or {}).get(tier, ""),
         "tier": tier,
         "worktree": tree["path"],
@@ -1158,6 +1211,18 @@ def _worker_values(plan, lane, tree, models, run_dir, session_id, template=None)
 
 RETRY_NOTE = "\n\nAn earlier attempt at this work failed: %s. Start again from this clone."
 
+OTHER_APPROACH = "\n\nTake a different approach from that attempt's."
+
+FAILING_CHECKS = (
+    "\n\nThese checks still failed when that attempt ended:\n%s\n\nDo not repeat what was tried: take "
+    "a different approach. If a measured target still cannot be reached, report failed and list that "
+    "check in `checks` with the outcome unreached-target and what you measured."
+)
+
+CHECKS_LEFT_OUT = "%d more of its checks are left out here"
+
+CHECK_TRIED = "%(check)s measured %(measured)s against a target of %(target)s; tried: %(tried)s"
+
 RETRY_STEM = "retry"
 
 REPAIR_STEM = "repair"
@@ -1167,8 +1232,23 @@ def _attempt_stem(lane, retrying):
     return "%s.%s" % (lane, RETRY_STEM) if retrying else str(lane)
 
 
+def _told_checks(checks):
+    told = tuple(CHECK_TRIED % check for check in checks)
+    sizes = tuple(itertools.accumulate(len(line) for line in told))
+    shown = max(1, sum(1 for size in sizes if size <= MAX_OUTPUT))
+    left_out = len(told) - shown
+    return told[:shown] + ((CHECKS_LEFT_OUT % left_out,) if left_out > 0 else ())
+
+
+def _retry_guidance(returned):
+    checks = (returned or {}).get("checks") or ()
+    if not checks:
+        return OTHER_APPROACH
+    return FAILING_CHECKS % "\n".join("- " + told for told in _told_checks(checks))
+
+
 def _retry_note(judged):
-    return RETRY_NOTE % judged["reason"]
+    return RETRY_NOTE % judged["reason"] + _retry_guidance(judged.get("returned"))
 
 
 def _with_note(values, note):
@@ -1182,8 +1262,8 @@ def _noting_retry(judged, note):
     return {**judged, "reason": "%s; %s" % (judged["reason"], earlier) if judged["reason"] else earlier}
 
 
-def _landing_message(plan, lane, header):
-    steps = plan["lanes"][lane]["steps"]
+def _landing_message(plan, lane, header, names=()):
+    steps = names or plan["lanes"][lane]["steps"]
     tasks = {item.get("name"): item.get("task") for item in plan.get("items") or []}
     subject = "%s: %s" % (
         pr_facts.conventional_prefix(
@@ -1211,6 +1291,11 @@ def _seeding(seeds, clone):
     if seeds is None:
         return {"seeded": [], "skipped": [], "seconds": 0}
     return isolation.seed_clone(seeds["repo"], seeds["plan"], clone)
+
+
+def _cut(tree, folders, seeds):
+    start = isolation.cut_clone(tree, folders)
+    return {"clone": folders["clone"], "start": start, **_seed_fields(_seeding(seeds, folders["clone"]))}
 
 
 def _seed_fields(seeding):
@@ -1352,7 +1437,7 @@ def _land(plan, lane, tree, record, run_dir, header, settled=None):
     write_set = plan["briefs"][lane]["write_set"]
     joint_paths = frozenset(plan["briefs"][lane].get("joint") or ())
     clone = isolation.lane_folders(run_dir, lane)["clone"]
-    message = _landing_message(plan, lane, header)
+    message = _landing_message(plan, lane, header, _held_names(record))
     try:
         landing = isolation.read_lane(
             clone,
@@ -1388,12 +1473,20 @@ def _land(plan, lane, tree, record, run_dir, header, settled=None):
         return None, "%s: %s" % (LANE_COMMIT_FAILED, error), None
     try:
         replayed = isolation.replay(tree["path"], landing, commit)
+        cloned = (
+            _commit_beside(
+                tree["path"], record["start"], {**landing["entries"], **_outside_entries(landing)}
+            )
+            if _several_steps(plan, lane)
+            else record["start"]
+        )
     except (GitError, OSError) as error:
         return None, "mitosis landed %s but could not replay the Lane's other writes: %s" % (
             commit,
             error,
         ), None
     return commit, None, {
+        "start": cloned,
         "replayed": replayed,
         "unreplayed": landing["unreplayed"],
         "left_out": landing["left_out"],
@@ -1402,7 +1495,11 @@ def _land(plan, lane, tree, record, run_dir, header, settled=None):
 
 
 def called_verdict(called):
-    judged, why = lane_verdict(called["exit"], called["returned"], called["errors"])
+    judged, why = (
+        ("failed", called["launch_error"])
+        if called.get("launch_error")
+        else lane_verdict(called["exit"], called["returned"], called["errors"])
+    )
     if judged == "ok" or called["first_exit"] is None:
         return judged, why
     return judged, "exit %d with no valid reply; re-asked once: %s" % (called["first_exit"], why)
@@ -1410,7 +1507,8 @@ def called_verdict(called):
 
 def _lane_outcome(called):
     judged, why = called_verdict(called)
-    limit = None if judged != "failed" else usage_limit_line(called["stdout"], called["stderr"])
+    stopped = judged == "failed" or (judged == LANE_UNDECIDED and called["exit"] != 0)
+    limit = usage_limit_line(called["stdout"], called["stderr"]) if stopped else None
     return (judged, why) if limit is None else (LANE_PARKED, "usage limit: %s" % limit)
 
 
@@ -1500,12 +1598,15 @@ def _suspects(batch, held, path):
 def _joined_by_its_worker(lane, record, join, meeting):
     paths = ", ".join(sorted(meeting.marked))
     if join is None or record.get("session_id") is None:
-        return "failed", JOIN_UNASKED % paths
+        return {"state": "failed", "reason": JOIN_UNASKED % paths}
     try:
-        state, why = join(lane, record, meeting.marked)
+        state, why, returned = join(lane, record, meeting.marked)
     except (GitError, OSError) as error:
-        return "failed", JOIN_FAILED % (paths, error)
-    return (None, None) if state == "ok" else (state, JOIN_FAILED % (paths, why))
+        return {"state": "failed", "reason": JOIN_FAILED % (paths, error)}
+    if state == "ok":
+        return None
+    measured = {"returned": returned} if state == LANE_UNDECIDED else {}
+    return {"state": state, "reason": JOIN_FAILED % (paths, why), **measured}
 
 
 def _kept_own_tests(marked):
@@ -1537,9 +1638,9 @@ def _landed(plan, lane, tree, record, run_dir, header, join=None):
     try:
         commit, reason, outside = _land(plan, lane, tree, record, run_dir, header)
     except JointMeeting as meeting:
-        state, why = _joined_by_its_worker(lane, record, join, meeting)
-        if state is not None:
-            return {**record, "state": state, "reason": why}
+        refused = _joined_by_its_worker(lane, record, join, meeting)
+        if refused is not None:
+            return {**record, **refused}
         commit, reason, outside = _land_as_joined(plan, lane, tree, record, run_dir, header, meeting)
     if reason is not None:
         return {**record, "state": "failed", "reason": reason}
@@ -1566,6 +1667,383 @@ def _land_batch(plan, msp, tree, batch, held, records, run_dir, settle, header, 
     return landed, records
 
 
+Building = collections.namedtuple(
+    "Building", ("record", "session", "failure", "opening", "started", "cut", "lost")
+)
+
+UNSTARTED = Building(None, None, None, "", None, None, False)
+
+Failure = collections.namedtuple("Failure", ("reason", "shown", "tests_unrun"), defaults=(False,))
+
+Judgement = collections.namedtuple("Judgement", ("fails", "failure", "note"))
+
+UNJUDGED_STEP = Judgement(False, None, None)
+
+CUT_KEYS = ("clone", "start", "seeded", "seed_skipped", "seed_seconds")
+
+STEP_ALONE = (
+    "\n\nBuild one Step at a time. In this turn build only the Step `%s`, then reply for that Step "
+    "alone. mitosis then runs that Step's acceptance tests, commits its work and asks you for the "
+    "next Step in this session."
+)
+
+STEPS_BUILT = (
+    "\n\nThe earlier Steps of this Lane are built and committed, and your clone holds their work: %s."
+)
+
+COMMITTED_NOTE = "mitosis committed your work on the Step `%s`. "
+
+LIMIT_NOTE = "Your last turn stopped at a usage limit. "
+
+NEXT_STEP = (
+    "Now build the Step `%s` of your brief, and only that one, in this same clone, which is as you "
+    "left it. Its files are %s.%s Reply in the same form, for this Step alone."
+)
+
+NEXT_STEP_TESTS = " Its acceptance tests are %s."
+
+STEP_AGAIN = (
+    "Your attempt at the Step `%s` failed: %s. Your clone is as you left it. Build that Step again, "
+    "and only that one. If a file outside the write-set stands in the way, change it too and name "
+    "it in files_changed. Reply in the same form, for this Step alone."
+)
+
+STEP_RETRIED = "An earlier attempt at this Step failed: %s"
+
+STEP_TESTS_FAILED = "mitosis ran its acceptance tests against the work and %s"
+
+STEP_FAILS_NOTE = (
+    "\n\nChange the work until each of %s passes, and leave what each test asserts as it is."
+)
+
+STEP_UNJUDGED = "nothing judged its acceptance tests before the gate: %s"
+
+STEP_FAILED = "the Step %s failed: %s"
+
+STEP_UNDECIDED = "the Step %s needs a decision: %s"
+
+STEP_STOPS = {"failed": STEP_FAILED, LANE_UNDECIDED: STEP_UNDECIDED}
+
+
+def step_row(name, state, commit=None, session_id=None, reason=None):
+    return {"name": name, "state": state, "commit": commit, "session_id": session_id, "reason": reason}
+
+
+def step_rows(plan, lane, record):
+    held = record or {}
+    known = {row["name"]: row for row in held.get("steps") or ()}
+    unnamed = (
+        (STEP_COMMITTED, held.get("commit"), held.get("session_id"))
+        if held.get("state") == "ok"
+        else (STEP_NOT_STARTED,)
+    )
+    return [known.get(name) or step_row(name, *unnamed) for name in plan["lanes"][lane]["steps"]]
+
+
+def _committed_rows(record):
+    return [row for row in (record or {}).get("steps") or () if row["state"] == STEP_COMMITTED]
+
+
+def _held_names(record):
+    return tuple(row["name"] for row in record.get("steps") or () if row["state"] == LANE_HELD)
+
+
+def _several_steps(plan, lane):
+    return len(plan["lanes"][lane]["steps"]) > 1
+
+
+def _steps_left(plan, lane, record):
+    done = frozenset(row["name"] for row in _committed_rows(record))
+    return tuple(name for name in plan["lanes"][lane]["steps"] if name not in done)
+
+
+def lane_unfinished(plan, record):
+    rows = record.get("steps")
+    return (
+        record.get("state") == LANE_HELD
+        and rows is not None
+        and len(rows) < len(plan["lanes"][record["lane"]]["steps"])
+    )
+
+
+def _files_and_tests(plan, name):
+    step = _steps_by_name(plan)[name]
+    tests = ", ".join(property_key(entry["file"], entry["test"]) for entry in step.get("acceptance") or ())
+    return ", ".join(step.get("files") or ()), NEXT_STEP_TESTS % tests if tests else ""
+
+
+def _continued_prompt(plan, name, building):
+    if building.failure is not None:
+        return STEP_AGAIN % (name, building.failure.reason) + building.failure.shown
+    return building.opening + NEXT_STEP % ((name,) + _files_and_tests(plan, name))
+
+
+def _fresh_note(building, left):
+    built = ", ".join(row["name"] for row in _committed_rows(building.record))
+    parts = (
+        STEPS_BUILT % built if built else "",
+        STEP_ALONE % left[0] if len(left) > 1 else "",
+        RETRY_NOTE % building.failure.reason + building.failure.shown if building.failure else "",
+    )
+    return "".join(parts) or None
+
+
+def _step_stem(lane, position):
+    return str(lane) if position == 0 else "%s.step-%d" % (lane, position + 1)
+
+
+def _turn_stem(lane, position, building):
+    stem = _attempt_stem(_step_stem(lane, position), building.failure is not None)
+    return stem + ".fresh" if building.lost else stem
+
+
+def _last_prompt_share(stdout_path):
+    try:
+        reply = read_json(stdout_path)
+        last = reply["usage"]["iterations"][-1]
+        prompt = sum(
+            last.get(key) or 0
+            for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        )
+        busiest = max(
+            reply["modelUsage"].values(),
+            key=lambda used: sum(
+                used.get(key) or 0
+                for key in ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+            ),
+        )
+        return prompt / busiest["contextWindow"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, ZeroDivisionError):
+        return None
+
+
+def _was_summarised(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            marked = tuple(line for line in handle if SUMMARY_MARK in line)
+    except OSError:
+        return False
+    return any(_marks_a_summary(line) for line in marked)
+
+
+def _marks_a_summary(line):
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(entry, dict) and (entry.get("type"), entry.get("subtype")) == ("system", SUMMARY_MARK)
+
+
+def _session_outgrown(record, env):
+    share = _last_prompt_share(record.get("stdout") or "")
+    transcript = isolation.session_transcript(
+        isolation.worker_home(env), record["clone"], record["session_id"]
+    )
+    return (share is not None and share > CONTEXT_SHARE) or _was_summarised(transcript)
+
+
+def _next_building(record, env, name):
+    session = record.get("session_id")
+    return Building(
+        record,
+        None if session is None or _session_outgrown(record, env) else session,
+        None,
+        COMMITTED_NOTE % name,
+        record.get("started"),
+        {key: record.get(key) for key in CUT_KEYS},
+        False,
+    )
+
+
+def _resumed_building(record, run_dir, env):
+    if not isinstance(record, dict) or "steps" not in record:
+        return UNSTARTED
+    folders = isolation.lane_folders(run_dir, int(record["lane"]))
+    committed = _committed_rows(record)
+    continues = (
+        record.get("state") in (LANE_HELD, LANE_PARKED)
+        and record.get("session_id")
+        and isolation.clone_ready(folders, record)
+        and not os.path.isfile(folders["kept"])
+        and not _session_outgrown(record, env)
+    )
+    return Building(
+        {**record, "steps": committed} if committed else None,
+        record["session_id"] if continues else None,
+        None,
+        LIMIT_NOTE
+        if record.get("state") == LANE_PARKED
+        else COMMITTED_NOTE % committed[-1]["name"]
+        if committed
+        else "",
+        None,
+        {key: record.get(key) for key in CUT_KEYS},
+        False,
+    )
+
+
+def _entry_key(entry, oid):
+    return None if entry is None else (entry[0], _object_id(entry[1], oid))
+
+
+def _entry_row(tree, path, entry, oid):
+    if entry is None:
+        return b"0 %s\t%s\0" % (b"0" * len(oid), os.fsencode(path))
+    stored = _checked_run(["hash-object", "-w", "--stdin"], tree, entry[1], PINNED_GIT).strip()
+    return b"%s %s\t%s\0" % (entry[0].encode("ascii"), stored, os.fsencode(path))
+
+
+def _commit_beside(tree, start, entries):
+    held = _committed_entries(tree, start)
+    changed = {path: entry for path, entry in entries.items() if _entry_key(entry, start) != held.get(path)}
+    if not changed:
+        return start
+    rows = b"".join(_entry_row(tree, path, entry, start) for path, entry in sorted(changed.items()))
+    written = _restored_tree(tree, start, rows)
+    return git(["commit-tree", written, "-p", start, "-m", "chore: a Lane's clone"], tree, env=RAW_OBJECTS)
+
+
+def _outside_entries(landing):
+    return {**landing["writes"], **dict.fromkeys(landing["deletes"])}
+
+
+def _step_work(plan, lane, tree, record, building):
+    landing = isolation.read_lane(
+        record["clone"],
+        tree["path"],
+        record["start"],
+        plan["briefs"][lane]["write_set"],
+        record.get("seeded") or (),
+        (record.get("returned") or {}).get("files_changed") or (),
+    )
+    opened = _outside_entries(landing) if building.failure is not None else {}
+    commit = _commit_beside(tree["path"], record["start"], {**landing["entries"], **opened})
+    pinned = (building.record or {}).get("replayed") or {}
+    return commit, {path: entry for path, entry in pinned.items() if path not in opened}
+
+
+def _step_judgement(plan, lane, name, tree, record, building, step_gate, log_dir):
+    try:
+        commit, replayed = _step_work(plan, lane, tree, record, building)
+        result = step_gate(tree, name, commit, replayed, log_dir)
+    except (OSError, GitError, GateSetupError, subprocess.SubprocessError) as error:
+        return Judgement(False, None, STEP_UNJUDGED % error)
+    wanting = tuple(
+        (position, entry) for position, entry in enumerate(result["properties"]) if needs_repair(entry)
+    )
+    if not wanting:
+        return UNJUDGED_STEP
+    verdicts = tuple(
+        "%s %s" % (", ".join(property_key(entry["file"], entry["test"]) for entry in found), verdict)
+        for found, verdict in (
+            (failing_properties(result), "failed"),
+            (unrunnable_properties(result), "could not run"),
+        )
+        if found
+    )
+    asked, shown = _asked_and_shown(log_dir, wanting, STEP_FAILS_NOTE)
+    fails = bool(failing_properties(result))
+    failure = Failure(
+        STEP_TESTS_FAILED % " and ".join(verdicts), "".join((*asked, REPAIR_WAY_OUT, *shown)), not fails
+    )
+    return Judgement(fails, failure, failure.reason)
+
+
+def _judged_step(record, building, judgement, several):
+    failed = judgement.fails and record["state"] == "ok"
+    judged = (
+        {**record, "state": "failed", "reason": judgement.failure.reason}
+        if failed
+        else {**record, "reason": record["reason"] or judgement.note}
+    )
+    if building.failure is None:
+        return judged
+    return _noting_retry(judged, (STEP_RETRIED if several else RETRY_NOTE) % building.failure.reason)
+
+
+def _with_step(plan, lane, name, building, judged):
+    committed = _committed_rows(building.record)
+    ok = judged["state"] == "ok"
+    row = step_row(
+        name, LANE_HELD if ok else judged["state"], None, judged["session_id"], judged["reason"]
+    )
+    carried = {key: building.record[key] for key in OUTSIDE_KEYS if key in (building.record or {})}
+    return {
+        **judged,
+        **carried,
+        "commit": committed[-1]["commit"] if committed else None,
+        "reason": _lane_reason(plan, lane, name, judged),
+        "steps": [*committed, row],
+    }
+
+
+def _lane_reason(plan, lane, name, judged):
+    if judged["state"] in STEP_STOPS and _several_steps(plan, lane):
+        return STEP_STOPS[judged["state"]] % (name, judged["reason"])
+    return judged["reason"]
+
+
+def _landed_step(plan, lane, building, landed, foreign):
+    earlier = building.record or {}
+    ok = landed["state"] == "ok"
+    held = _held_names(landed)
+    names = held or tuple(plan["lanes"][lane]["steps"])
+    opened = building.failure is not None
+    replaced = tuple(landed.get("replayed") or ()) if opened else ()
+    outside = _open_to_the_gate(landed) if opened and ok else landed
+    kept = _keeping_outside_writes(isolation.released(earlier, replaced), outside) if earlier and ok else outside
+    rows = [
+        {
+            **row,
+            "state": STEP_COMMITTED if ok else landed["state"],
+            "commit": landed["commit"] if ok else None,
+            "reason": row["reason"] if ok else landed.get("reason"),
+        }
+        if row["name"] in names
+        else row
+        for row in (
+            landed["steps"]
+            if held
+            else [step_row(name, LANE_HELD, None, landed.get("session_id")) for name in names]
+        )
+    ]
+    return {
+        **kept,
+        "reason": landed.get("reason") if ok or not held else _lane_reason(plan, lane, held[0], landed),
+        "steps": rows,
+        "foreign_writes": _carried_foreign(earlier.get("foreign_writes") or (), foreign),
+    }
+
+
+def _built_step(plan, lane, name, tree, building, turn, step_gate, log_dir, max_output):
+    called = worker_call(
+        turn["argv"], turn["reask"], turn["cut"]["clone"], turn["files"], turn["env"], turn["confinement"]
+    )
+    record = {
+        **_verdict(
+            lane, tree, turn["started"], turn["merged"], called, turn["session"], max_output
+        ),
+        **turn["cut"],
+    }
+    if step_gate is None or record["state"] != "ok":
+        return record, UNJUDGED_STEP
+    return record, _step_judgement(plan, lane, name, tree, record, building, step_gate, log_dir)
+
+
+def _left_to_the_gate(turn, building):
+    asked_about_unrun_tests = building.failure is not None and building.failure.tests_unrun
+    if asked_about_unrun_tests and turn["state"] == "failed" and building.session is not None:
+        return {**turn, "state": "ok"}
+    return turn
+
+
+def _stopped_lane(lane, msp, state, building, **fields):
+    stopped = lane_record(lane, msp, state, **fields)
+    if building.record is None:
+        return stopped
+    return {**building.record, "state": state, "reason": stopped["reason"]}
+
+
 def dispatch(
     plan,
     trees,
@@ -1585,6 +2063,7 @@ def dispatch(
     stopped=None,
     prompt_template=None,
     max_output=MAX_OUTPUT,
+    step_gate=None,
 ):
     check_reply_templates(command, reask)
     check_models(plan, command, models)
@@ -1607,20 +2086,34 @@ def dispatch(
         if isinstance(record, dict)
         and int(index) not in records
         and record.get("state") == LANE_HELD
+        and (_held_names(record) or not lane_unfinished(plan, record))
         and isolation.clone_ready(isolation.lane_folders(run_dir, int(index)), record)
     }
+    progress = {
+        int(index): _resumed_building(record, run_dir, env)
+        for index, record in (prior or {}).items()
+        if int(index) not in records and int(index) < len(lanes) and _several_steps(plan, int(index))
+    }
+    announced = frozenset()
     ordered = [int(i) for i in plan.get("lane_order") or range(len(lanes))]
     every = ordered + [i for i in range(len(lanes)) if i not in ordered]
     pending = [i for i in every if i not in records and i not in held]
     running = {}
     parked_by = None
-    retried = {}
     cap = max(1, int(concurrency))
 
     def settle(known, lane, record):
         if on_lane is not None:
             on_lane(lane, record)
         return {**known, lane: record}
+
+    def stop(known, lane, state, reason, merged=()):
+        building = progress.get(lane, UNSTARTED)
+        return settle(
+            known,
+            lane,
+            _stopped_lane(lane, lanes[lane]["msp"], state, building, reason=reason, merged=merged),
+        )
 
     def join(lane, record, marked):
         tree = tree_of[lanes[lane]["msp"]]
@@ -1641,16 +2134,18 @@ def dispatch(
             "mitosis: Lane %d was asked to join its tests in %s with another Lane's\n"
             % (lane, ", ".join(sorted(marked)))
         )
-        return _lane_outcome(
-            worker_call(
-                build_argv(reask, {**reask_values(values), "prompt": note}),
-                {"template": reask, "values": reask_values(values)},
-                folders["clone"],
-                call_files(lane_dir, "%d.%s" % (lane, JOIN_STEM)),
-                _lane_environ(plan, lane, tree["branch"], env),
-                isolation.worker_confinement(folders, sandbox, env),
-            )
+        called = worker_call(
+            build_argv(reask, {**reask_values(values), "prompt": note}),
+            {"template": reask, "values": reask_values(values)},
+            folders["clone"],
+            call_files(
+                lane_dir,
+                "%s.%s" % (_step_stem(lane, len(_committed_rows(record))), JOIN_STEM),
+            ),
+            _lane_environ(plan, lane, tree["branch"], env),
+            isolation.worker_confinement(folders, sandbox, env),
         )
+        return (*_lane_outcome(called), called["returned"])
 
     with ThreadPoolExecutor(max_workers=cap) as pool:
         while pending or running or held:
@@ -1660,40 +2155,74 @@ def dispatch(
                 landed, records = _land_batch(
                     plan, msp, tree_of[msp], batch, held, records, run_dir, settle, header, join
                 )
-                foreign = _foreign_writes(plan, msp, tree_of[msp], {**records, **landed})
                 for lane in batch:
-                    records = settle(
-                        records,
-                        lane,
-                        {
-                            **(_open_to_the_gate(landed[lane]) if lane in retried else landed[lane]),
-                            "foreign_writes": [
-                                {**entry, "suspects": suspects}
-                                for entry in foreign
-                                for suspects in (
-                                    _suspects(
-                                        [other for other in batch if other != entry["owner"]], held, entry["path"]
-                                    ),
-                                )
-                                if lane in suspects
-                            ],
-                        },
-                    )
                     if landed[lane]["state"] == "ok":
-                        isolation.discard_landed_folders(isolation.lane_folders(run_dir, lane))
+                        claimed = plan["briefs"][lane]["write_set"]
+                        progress = {
+                            other: building._replace(record=isolation.released(building.record, claimed))
+                            if other != lane and building.record and lanes[other]["msp"] == msp
+                            else building
+                            for other, building in progress.items()
+                        }
+                built = {
+                    lane: _landed_step(plan, lane, progress.get(lane, UNSTARTED), landed[lane], ())
+                    for lane in batch
+                }
+                unfinished = frozenset(
+                    lane
+                    for lane in batch
+                    if landed[lane]["state"] == "ok" and _steps_left(plan, lane, built[lane])
+                )
+                foreign = _foreign_writes(
+                    plan,
+                    msp,
+                    tree_of[msp],
+                    {
+                        **records,
+                        **{lane: landed[lane] for lane in batch if lane not in unfinished},
+                    },
+                )
+                for lane in batch:
+                    record = _landed_step(
+                        plan,
+                        lane,
+                        progress.get(lane, UNSTARTED),
+                        landed[lane],
+                        [
+                            {**entry, "suspects": suspects}
+                            for entry in foreign
+                            for suspects in (
+                                _suspects(
+                                    [other for other in batch if other != entry["owner"]], held, entry["path"]
+                                ),
+                            )
+                            if lane in suspects
+                        ],
+                    )
+                    folders = isolation.lane_folders(run_dir, lane)
+                    if lane in unfinished:
+                        record = {**record, "state": LANE_HELD}
+                        if on_lane is not None:
+                            on_lane(lane, record)
+                        progress = {
+                            **progress,
+                            lane: _next_building(record, env, _committed_rows(record)[-1]["name"]),
+                        }
+                        isolation.discard_kept_tests(folders)
+                        pending = [lane] + pending
+                        continue
+                    records = settle(records, lane, record)
+                    if landed[lane]["state"] == "ok":
+                        isolation.discard_landed_folders(folders)
                 held = {key: value for key, value in held.items() if key not in batch}
                 progressed = True
             if parked_by is not None:
                 for lane in pending:
-                    records = settle(
+                    records = stop(
                         records,
                         lane,
-                        lane_record(
-                            lane,
-                            lanes[lane]["msp"],
-                            LANE_PARKED,
-                            reason="not dispatched: Lane %d stopped at a usage limit" % parked_by,
-                        ),
+                        LANE_PARKED,
+                        "not dispatched: Lane %d stopped at a usage limit" % parked_by,
                     )
                 pending = []
             waiting = ()
@@ -1702,20 +2231,13 @@ def dispatch(
                 producers = edges.get(lane, ())
                 unfinished = [p for p in producers if p not in records]
                 if unfinished:
-                    active = {entry[0] for entry in running.values()} | set(held)
+                    active = set(running.values()) | set(held)
                     live = [p for p in unfinished if p in pending or p in active]
                     if live:
                         waiting = waiting + (lane,)
                         continue
-                    records = settle(
-                        records,
-                        lane,
-                        lane_record(
-                            lane,
-                            msp,
-                            "blocked",
-                            reason="producer Lane %d never ran" % unfinished[0],
-                        ),
+                    records = stop(
+                        records, lane, "blocked", "producer Lane %d never ran" % unfinished[0]
                     )
                     progressed = True
                     continue
@@ -1724,16 +2246,11 @@ def dispatch(
                     continue
                 bad = [p for p in producers if records[p].get("state") != "ok"]
                 if bad:
-                    records = settle(
+                    records = stop(
                         records,
                         lane,
-                        lane_record(
-                            lane,
-                            msp,
-                            "blocked",
-                            reason="producer Lane %d is %s"
-                            % (bad[0], records[bad[0]].get("state")),
-                        ),
+                        "blocked",
+                        "producer Lane %d is %s" % (bad[0], records[bad[0]].get("state")),
                     )
                     progressed = True
                     continue
@@ -1746,15 +2263,8 @@ def dispatch(
                     waiting = waiting + (lane,)
                     continue
                 if any(records[member].get("state") != "ok" for member in awaited):
-                    records = settle(
-                        records,
-                        lane,
-                        lane_record(
-                            lane,
-                            msp,
-                            "blocked",
-                            reason="dependencies can no longer be satisfied",
-                        ),
+                    records = stop(
+                        records, lane, "blocked", "dependencies can no longer be satisfied"
                     )
                     progressed = True
                     continue
@@ -1762,15 +2272,15 @@ def dispatch(
                 cross = _cross_producers(plan, lane, producers, tree_of, records)
                 merged, error = merge_producers(tree["path"], tree["branch"], cross, base)
                 if error is not None:
-                    records = settle(
-                        records,
-                        lane,
-                        lane_record(lane, msp, "merge-blocked", reason=error, merged=merged),
-                    )
+                    records = stop(records, lane, "merge-blocked", error, merged)
                     progressed = True
                     continue
-                files = call_files(lane_dir, _attempt_stem(lane, lane in retried))
-                session = core.new_session_id()
+                building = progress.get(lane, UNSTARTED)
+                left = _steps_left(plan, lane, building.record)
+                position = len(lanes[lane]["steps"]) - len(left)
+                files = call_files(lane_dir, _turn_stem(lane, position, building))
+                continued = building.session is not None
+                session = building.session or core.new_session_id()
                 folders = isolation.lane_folders(run_dir, lane)
                 values = _worker_values(
                     plan,
@@ -1780,75 +2290,101 @@ def dispatch(
                     run_dir,
                     session,
                     prompt_template,
+                    left,
                 )
-                argv = build_argv(command, _with_note(values, retried.get(lane)))
                 asked = {"template": reask, "values": reask_values(values)}
+                argv = (
+                    build_argv(
+                        reask, {**asked["values"], "prompt": _continued_prompt(plan, left[0], building)}
+                    )
+                    if continued
+                    else build_argv(command, _with_note(values, _fresh_note(building, left)))
+                )
                 carried = core.carried_session(argv, session)
                 try:
-                    start = isolation.cut_clone(tree, folders)
-                    seeding = _seeding(seeds, folders["clone"])
+                    cut = building.cut if continued else _cut(tree, folders, seeds)
                     confinement = isolation.worker_confinement(folders, sandbox, env)
                 except (GitError, OSError) as error:
-                    records = settle(
+                    records = stop(
                         records,
                         lane,
-                        lane_record(
-                            lane,
-                            msp,
-                            "failed",
-                            reason="mitosis could not prepare the Lane's clone %s: %s"
-                            % (folders["clone"], error),
-                            merged=merged,
-                        ),
+                        "failed",
+                        "mitosis could not prepare the Lane's clone %s: %s" % (folders["clone"], error),
+                        merged,
                     )
                     progressed = True
                     continue
-                future = pool.submit(
-                    worker_call,
-                    argv,
-                    asked,
-                    folders["clone"],
-                    files,
-                    _lane_environ(plan, lane, tree["branch"], env),
-                    confinement,
-                )
                 running = {
                     **running,
-                    future: (
+                    pool.submit(
+                        _built_step,
+                        plan,
                         lane,
-                        now(),
-                        merged,
-                        carried,
-                        folders["clone"],
-                        start,
-                        seeding,
-                    ),
+                        left[0],
+                        tree,
+                        building,
+                        {
+                            "argv": argv,
+                            "reask": asked,
+                            "files": files,
+                            "env": _lane_environ(plan, lane, tree["branch"], env),
+                            "confinement": confinement,
+                            "session": carried,
+                            "started": building.started or now(),
+                            "merged": merged,
+                            "cut": cut,
+                        },
+                        step_gate if _several_steps(plan, lane) else None,
+                        os.path.join(run_dir, "gate", "lane-%d-step-%d" % (lane, position + 1)),
+                        max_output,
+                    ): lane,
                 }
-                notify(
-                    observer,
-                    "lane-dispatched",
-                    {"lane": lane, "msp": msp, "tier": lanes[lane].get("tier"), "session_id": carried},
-                )
+                told = {"lane": lane, "msp": msp, "tier": lanes[lane].get("tier"), "session_id": carried}
+                if lane not in announced or not _several_steps(plan, lane):
+                    notify(observer, "lane-dispatched", told)
+                announced = announced | {lane}
+                notify(observer, "step-dispatched", {**told, "step": left[0]})
                 progressed = True
             pending = list(waiting)
             if running:
                 done, _ = wait(list(running), return_when=FIRST_COMPLETED)
                 for future in done:
-                    lane, started, merged, session, clone, start, seeding = running[future]
+                    lane = running[future]
                     running = {f: v for f, v in running.items() if f is not future}
-                    called = future.result()
-                    tree = tree_of[lanes[lane]["msp"]]
-                    judged = {
-                        **_verdict(lane, tree, started, merged, called, session, max_output),
-                        "clone": clone,
-                        "start": start,
-                        **_seed_fields(seeding),
-                    }
-                    if judged["state"] == "failed" and lane not in retried:
-                        retried = {**retried, lane: _retry_note(judged)}
+                    turn, judgement = future.result()
+                    building = progress.get(lane, UNSTARTED)
+                    several = _several_steps(plan, lane)
+                    if building.session and turn["state"] == "failed" and turn["returned"] is None:
+                        progress = {**progress, lane: building._replace(session=None, lost=True)}
                         pending = [lane] + pending
                         continue
-                    judged = _noting_retry(judged, retried.get(lane))
+                    turn = _left_to_the_gate(turn, building)
+                    failure = (
+                        Failure(turn["reason"], _retry_guidance(turn["returned"]))
+                        if turn["state"] == "failed"
+                        else judgement.failure
+                    )
+                    if failure is not None and building.failure is None:
+                        asked_again = building._replace(failure=failure, lost=False)
+                        progress = {
+                            **progress,
+                            lane: asked_again._replace(
+                                session=turn["session_id"],
+                                started=turn["started"],
+                                cut={key: turn[key] for key in CUT_KEYS},
+                            )
+                            if several
+                            else asked_again,
+                        }
+                        pending = [lane] + pending
+                        continue
+                    judged = _with_step(
+                        plan,
+                        lane,
+                        _steps_left(plan, lane, building.record)[0],
+                        building,
+                        _judged_step(turn, building, judgement, several),
+                    )
                     if judged["state"] == "ok":
                         held = {**held, lane: judged}
                         if on_lane is not None:
@@ -1859,13 +2395,7 @@ def dispatch(
                             parked_by = lane
             elif pending and not progressed and not held:
                 for lane in pending:
-                    records = settle(
-                        records,
-                        lane,
-                        lane_record(
-                            lane, lanes[lane]["msp"], "blocked", reason="no producer can finish"
-                        ),
-                    )
+                    records = stop(records, lane, "blocked", "no producer can finish")
                 pending = []
     return records
 
@@ -2420,7 +2950,7 @@ def work_outcome(with_work):
 
 def gate_outcome(properties):
     outcomes = [entry["outcome"] for entry in properties]
-    for candidate in ("inconclusive", "pass"):
+    for candidate in ("inconclusive", "inert", "pass"):
         if candidate in outcomes:
             return candidate
     return "not-applicable"
@@ -2433,8 +2963,16 @@ def fails_with_the_work(entry):
     return entry.get("with_work") == ACCEPTANCE_FAILURE_EXIT
 
 
+def proves_nothing(entry):
+    return entry.get("outcome") == "inert"
+
+
 def failing_properties(result):
-    return tuple(entry for entry in (result or {}).get("properties") or () if fails_with_the_work(entry))
+    return tuple(
+        entry
+        for entry in (result or {}).get("properties") or ()
+        if fails_with_the_work(entry) or proves_nothing(entry)
+    )
 
 
 def cannot_run_with_the_work(entry):
@@ -2443,7 +2981,7 @@ def cannot_run_with_the_work(entry):
 
 
 def needs_repair(entry):
-    return fails_with_the_work(entry) or cannot_run_with_the_work(entry)
+    return fails_with_the_work(entry) or cannot_run_with_the_work(entry) or proves_nothing(entry)
 
 
 def unrunnable_properties(result):
@@ -2467,7 +3005,7 @@ def _gate_result(properties, implementation, commit):
     outcome = gate_outcome(resolved)
     return {
         "outcome": outcome,
-        "blocks": any(fails_with_the_work(entry) for entry in resolved),
+        "blocks": any(fails_with_the_work(entry) or proves_nothing(entry) for entry in resolved),
         "properties": resolved,
         "implementation": list(implementation),
         "reverted": [],
@@ -3584,6 +4122,41 @@ def _msp_record(run_state, msp, **fields):
     return {**run_state, "msps": {**run_state["msps"], str(msp): {**current, **fields}}}
 
 
+PARTLY_BUILT = "%s holds %s; %s%s; pass --resume to continue it"
+
+PARTLY_NOT_STARTED = "; not started: %s"
+
+
+def msp_branch(state, msp):
+    return next(
+        (tree["branch"] for tree in state.get("worktrees") or () if tree["msp"] == msp), None
+    )
+
+
+def _partly_built(plan, msp, state):
+    lanes = state["lanes"]
+    rows = [
+        row
+        for index in _lane_indexes(plan, msp)
+        for row in step_rows(plan, index, lanes.get(str(index)))
+    ]
+    committed = [row for row in rows if row["state"] == STEP_COMMITTED]
+    stopped = [row for row in rows if row["state"] in STEP_STOPS]
+    if not committed or not stopped:
+        return None
+    waiting = [row["name"] for row in rows if row["state"] == STEP_NOT_STARTED]
+    return {
+        "state": MSP_PARTLY_BUILT,
+        "reason": PARTLY_BUILT
+        % (
+            msp_branch(state, msp),
+            ", ".join("%s (%s)" % (row["name"], row["commit"][:12]) for row in committed),
+            "; ".join(STEP_STOPS[row["state"]] % (row["name"], row["reason"]) for row in stopped),
+            PARTLY_NOT_STARTED % ", ".join(waiting) if waiting else "",
+        ),
+    }
+
+
 def _lane_block(plan, msp, state):
     for index in _lane_indexes(plan, msp):
         lane_state = (state["lanes"].get(str(index)) or {}).get("state")
@@ -3595,7 +4168,7 @@ def _lane_block(plan, msp, state):
             }
         if lane_state != "ok":
             why = (state["lanes"].get(str(index)) or {}).get("reason")
-            return {
+            return _partly_built(plan, msp, state) or {
                 "state": MSP_BLOCKED,
                 "reason": "Lane %d is %s%s" % (index, lane_state, ": %s" % why if why else ""),
             }
@@ -3620,6 +4193,115 @@ def _producer_block(plan, msp, state, producers):
     return None
 
 
+PASSES_WITHOUT_THE_WORK = "passes on the base without the work, so it proves nothing about the work"
+
+GUARDS_THE_BASE = (
+    "passes on the base too, where another acceptance test of its Step fails, so it guards what "
+    "the work left alone"
+)
+
+UNSHOWN_ON_THE_BASE = "could not run on the base (exit %d), so nothing shows it fails without the work"
+
+
+def _base_run_verdict(entry, changed_outside, failing_steps):
+    code = entry["reverted"]
+    if entry["with_work"] != 0 or code == ACCEPTANCE_FAILURE_EXIT:
+        return entry
+    if code != 0:
+        outcome = "inconclusive" if changed_outside else entry["outcome"]
+        return {**entry, "outcome": outcome, "reason": UNSHOWN_ON_THE_BASE % code}
+    if changed_outside or entry["step"] not in failing_steps:
+        return {**entry, "outcome": "inert", "reason": PASSES_WITHOUT_THE_WORK}
+    return {**entry, "reason": GUARDS_THE_BASE}
+
+
+def _recorded_base_runs(recorded_gate):
+    return {
+        key: entry["reverted"]
+        for key, entry in reusable_verdicts(recorded_gate).items()
+        if isinstance(entry.get("reverted"), int)
+    }
+
+
+def _base_with_checks(plan, msp, tree, settings, head, replayed, checks):
+    base, repo = settings["base_commit"], settings["repo"]
+    finished = isolation.held_tree(_expanded(tree["path"], head, base), replayed)
+    laid = (*acceptance_files(plan, msp), *(_norm(path) for path in plan.get("locked") or ()), *checks)
+    return {
+        **_expanded(repo, base, base),
+        **{path: finished[path] for path in laid if path in finished},
+    }
+
+
+def _base_runs(plan, msp, settings, target, beside, alone):
+    log_dir = os.path.join(settings["run_dir"], "gate", "base-msp-%d" % msp)
+    width = 1 if settings.get("gate_setup") is not None else settings["at_once"]
+
+    def ran(numbered):
+        number, checks = numbered
+        folder = os.path.join(log_dir, str(number))
+        with _one_checkout_runs(plan, settings, folder, (target,)) as accepted:
+            return {
+                position: accepted(position, entry, target, "without-work")
+                for position, entry in checks
+            }
+
+    shares = tuple(share for share in (beside[start::width] for start in range(width)) if share)
+    found = _at_once(ran, tuple(enumerate(shares)))
+    last = (ran((len(shares), alone)),) if alone else ()
+    return {position: code for codes in (*found, *last) for position, code in codes.items()}
+
+
+def _reading_the_unjudged(tree, commits, unjudged, wanted):
+    if not unjudged:
+        return frozenset()
+    reached = _checks_reached(tree, commits, tuple(unjudged), tuple(entry for _, entry in wanted))
+    return frozenset(position for position, entry in wanted if entry in reached)
+
+
+def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recorded_gate):
+    unjudged = unjudged_checks(settings["run_dir"], msp)
+    checks = frozenset(_norm(path) for path in settings.get("folded_checks") or ()) | unjudged
+    wanted = tuple(
+        (position, entry)
+        for position, entry in enumerate(result["properties"])
+        if "with_work" in entry and _norm(entry["file"]) in checks
+    )
+    if result["referee"] or not wanted:
+        return result
+    outside = _reading_the_unjudged(tree["path"], (settings["base_commit"], head), unjudged, wanted)
+    recorded = _recorded_base_runs(recorded_gate)
+    known = {
+        position: recorded[_verdict_key(entry)]
+        for position, entry in wanted
+        if _verdict_key(entry) in recorded
+    }
+    unrun = tuple(pair for pair in wanted if pair[0] not in known)
+    ran = (
+        _base_runs(
+            plan,
+            msp,
+            settings,
+            _base_with_checks(plan, msp, tree, settings, head, replayed, checks),
+            tuple(pair for pair in unrun if pair[0] not in outside),
+            tuple(pair for pair in unrun if pair[0] in outside),
+        )
+        if unrun
+        else {}
+    )
+    codes = {**known, **ran}
+    failing_steps = frozenset(
+        entry["step"] for position, entry in wanted if codes[position] == ACCEPTANCE_FAILURE_EXIT
+    )
+    judged = tuple(
+        _base_run_verdict({**entry, "reverted": codes[position]}, position in outside, failing_steps)
+        if position in codes
+        else entry
+        for position, entry in enumerate(result["properties"])
+    )
+    return {**result, **_gate_result(judged, result["implementation"], result["commit"])}
+
+
 def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
     try:
         result = gate(
@@ -3628,7 +4310,7 @@ def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
             tree["path"],
             settings["base_commit"],
             settings["acceptance_command"],
-            os.path.join(settings["run_dir"], "gate", "msp-%d" % msp),
+            _msp_gate_logs(settings, msp),
             settings.get("env"),
             settings.get("repo"),
             settings.get("gate_setup"),
@@ -3639,9 +4321,61 @@ def _gate_stage(plan, msp, tree, settings, head, replayed, recorded_gate=None):
             settings.get("sandbox"),
             settings["at_once"],
         )
+        result = _judged_on_the_base(
+            plan, msp, tree, settings, result["commit"], replayed or {}, result, recorded_gate
+        )
     except (OSError, GitError, GateSetupError, subprocess.SubprocessError) as error:
         return {"gate": None, "gate_error": str(error)}
     return {"gate": result, "gate_error": None}
+
+
+def _steps_to_come(plan, msp, name):
+    lane = next(lane["steps"] for lane in plan["lanes"] if name in lane["steps"])
+    reached = frozenset(lane[: lane.index(name) + 1])
+    return [other for other in plan["msps"][msp]["steps"] if other not in reached]
+
+
+def _checked_alone(plan, tree, name, commit):
+    step = _steps_by_name(plan)[name]
+    held = _committed_entries(tree["path"], commit)
+    own = frozenset(_norm(path) for path in step.get("files") or ())
+    to_come = _files_of(plan, _steps_to_come(plan, tree["msp"], name))
+    acceptance = [
+        entry
+        for entry in step.get("acceptance") or ()
+        if _norm(entry["file"]) in own or (_norm(entry["file"]) in held and _norm(entry["file"]) not in to_come)
+    ]
+    return {
+        **plan,
+        "items": [{**step, "acceptance": acceptance}],
+        "msps": [
+            {**entry, "steps": [name]} if index == tree["msp"] else entry
+            for index, entry in enumerate(plan["msps"])
+        ],
+    }
+
+
+def _step_gate(plan, state, settings):
+    def judged(tree, name, commit, replayed, log_dir):
+        own = msp_settings(plan, state, settings, tree["msp"])
+        return gate(
+            _checked_alone(plan, tree, name, commit),
+            tree["msp"],
+            tree["path"],
+            own["base_commit"],
+            own["acceptance_command"],
+            log_dir,
+            own["env"],
+            own["repo"],
+            own["gate_setup"],
+            commit,
+            replayed,
+            own["gate_classes"],
+            None,
+            own["sandbox"],
+        )
+
+    return judged
 
 
 def gate_inputs(settings, replayed):
@@ -3667,6 +4401,11 @@ UNRUNNABLE_NOTE = (
     "as they are."
 )
 
+PROVES_NOTHING_NOTE = (
+    "\n\n%s passes without this Lane's work, on the commit the work starts from, so it proves "
+    "nothing. Change what it asserts so that it fails there and passes against the work."
+)
+
 REPAIR_WAY_OUT = (
     "\n\nIf a test is itself wrong, or the environment fails and no change of yours can fix it, "
     "say why in your notes and report failed."
@@ -3680,8 +4419,12 @@ LEFT_OUT_NOTE = (
 REPAIR_OUTPUT = "\n\nOutput of the run of %s:\n%s"
 
 
-def _gate_log_tail(settings, msp, entry):
-    log = os.path.join(settings["run_dir"], "gate", "msp-%d" % msp, "%s-with-work.log" % entry)
+def _msp_gate_logs(settings, msp):
+    return os.path.join(settings["run_dir"], "gate", "msp-%d" % msp)
+
+
+def _gate_log_tail(log_dir, entry):
+    log = os.path.join(log_dir, "%s-with-work.log" % entry)
     found = tuple(
         text
         for path in (log, log + ".err")
@@ -3697,15 +4440,35 @@ def _read_tail(path):
         return handle.read()[-MAX_OUTPUT:].replace(NUL, "")
 
 
-def _failing_by_lane(plan, gate_result):
+StepRepair = collections.namedtuple("StepRepair", ("lane", "steps", "session", "failing"))
+
+REPAIR_STEP = "\n\nThis is about the Step `%s`, whose files are %s."
+
+
+def _failing_repairs(plan, lanes, gate_result):
     owners = {step: lane for lane, entry in enumerate(plan["lanes"]) for step in entry["steps"]}
-    every = tuple((gate_result or {}).get("properties") or ())
-    grouped = {}
-    for position, entry in enumerate(every):
-        lane = owners.get(entry.get("step"))
-        if lane is not None and needs_repair(entry):
-            grouped = {**grouped, lane: grouped.get(lane, ()) + ((position, entry),)}
-    return grouped
+    failing = tuple(
+        (position, entry)
+        for position, entry in enumerate((gate_result or {}).get("properties") or ())
+        if needs_repair(entry) and entry.get("step") in owners
+    )
+    blamed = frozenset(entry["step"] for _, entry in failing)
+    repairs = ()
+    for lane in sorted({owners[name] for name in blamed}):
+        rows = [row for row in step_rows(plan, lane, lanes.get(str(lane))) if row["name"] in blamed]
+        for session in dict.fromkeys(row["session_id"] for row in rows):
+            steps = tuple(row["name"] for row in rows if row["session_id"] == session)
+            asked = tuple((position, entry) for position, entry in failing if entry["step"] in steps)
+            repairs = repairs + (StepRepair(lane, steps, session, asked),)
+    return repairs
+
+
+def _about_the_steps(plan, repair):
+    if not _several_steps(plan, repair.lane):
+        return ""
+    return "".join(
+        REPAIR_STEP % (name, _files_and_tests(plan, name)[0]) for name in repair.steps
+    )
 
 
 def _left_out_root(tree_path, path):
@@ -3727,15 +4490,24 @@ def _left_out_note(tree, record):
     return LEFT_OUT_NOTE % ", ".join(left_out) if left_out else ""
 
 
-def _repair_note(settings, msp, failing, left_out):
+def _asked_and_shown(log_dir, failing, failed_note):
     asked, shown = (), ()
-    for note, wanted in ((REPAIR_NOTE, fails_with_the_work), (UNRUNNABLE_NOTE, cannot_run_with_the_work)):
+    for note, wanted in (
+        (failed_note, fails_with_the_work),
+        (UNRUNNABLE_NOTE, cannot_run_with_the_work),
+        (PROVES_NOTHING_NOTE, proves_nothing),
+    ):
         chosen = tuple((position, entry) for position, entry in failing if wanted(entry))
         if chosen:
             names = ", ".join(property_key(entry["file"], entry["test"]) for _, entry in chosen)
-            logs = "\n".join(_gate_log_tail(settings, msp, position) for position, _ in chosen)
+            logs = "\n".join(_gate_log_tail(log_dir, position) for position, _ in chosen)
             asked = asked + (note % names,)
             shown = shown + (REPAIR_OUTPUT % (names, logs[-MAX_OUTPUT:]),)
+    return asked, shown
+
+
+def _repair_note(settings, msp, failing, left_out):
+    asked, shown = _asked_and_shown(_msp_gate_logs(settings, msp), failing, REPAIR_NOTE)
     return "".join((*asked, left_out, REPAIR_WAY_OUT, *shown)) if asked else ""
 
 
@@ -3752,14 +4524,25 @@ def _repair_clone(tree, folders, settings):
     return {"clone": folders["clone"], "start": start, **_seed_fields(seeding)}, confinement
 
 
-def _repair_call(plan, lane, tree, settings, values, argv, session, stem):
-    worker = settings["worker"]
+def _repair_call(plan, repair, tree, settings, values, argv, session, stem):
+    worker, lane = settings["worker"], repair.lane
     folders = isolation.lane_folders(settings["run_dir"], lane)
     started = now()
     try:
         cut, confinement = _repair_clone(tree, folders, settings)
     except (GitError, OSError) as error:
         return lane_record(lane, tree["msp"], "failed", reason="mitosis could not repair the Lane: %s" % error)
+    notify(
+        settings.get("observer"),
+        "step-dispatched",
+        {
+            "lane": lane,
+            "msp": tree["msp"],
+            "step": repair.steps[-1],
+            "tier": plan["lanes"][lane].get("tier"),
+            "session_id": session,
+        },
+    )
     called = worker_call(
         argv,
         {"template": settings["reask_command"], "values": reask_values(values)},
@@ -3771,45 +4554,59 @@ def _repair_call(plan, lane, tree, settings, values, argv, session, stem):
     return {**_verdict(lane, tree, started, [], called, session, worker["max_output"]), **cut}
 
 
-def _repair_values(plan, lane, tree, settings, session):
+def _repair_values(plan, repair, tree, settings, session):
     worker, run_dir = settings["worker"], settings["run_dir"]
-    clone = isolation.lane_folders(run_dir, lane)["clone"]
+    clone = isolation.lane_folders(run_dir, repair.lane)["clone"]
     return _worker_values(
-        plan, lane, {**tree, "path": clone}, worker["models"], run_dir, session, worker["template"]
+        plan,
+        repair.lane,
+        {**tree, "path": clone},
+        worker["models"],
+        run_dir,
+        session,
+        worker["template"],
+        repair.steps,
     )
 
 
-def _continued_repair(plan, lane, tree, settings, note, session, stem):
-    values = _repair_values(plan, lane, tree, settings, session)
+def _continued_repair(plan, repair, tree, settings, note, stem):
+    values = _repair_values(plan, repair, tree, settings, repair.session)
     argv = build_argv(
         settings["reask_command"], {**reask_values(values), "prompt": CONTINUED_REPAIR + note}
     )
-    return _repair_call(plan, lane, tree, settings, values, argv, session, stem)
+    return _repair_call(plan, repair, tree, settings, values, argv, repair.session, stem)
 
 
-def _new_repair(plan, lane, tree, settings, note, stem):
+def _new_repair(plan, repair, tree, settings, note, stem):
     session = core.new_session_id()
-    values = _repair_values(plan, lane, tree, settings, session)
+    values = _repair_values(plan, repair, tree, settings, session)
     argv = build_argv(settings["worker"]["command"], _with_note(values, note))
     return _repair_call(
-        plan, lane, tree, settings, values, argv, core.carried_session(argv, session), stem
+        plan, repair, tree, settings, values, argv, core.carried_session(argv, session), stem
     )
 
 
-def _repair_reply(plan, lane, tree, settings, note, built):
-    stem = "%d.%s" % (lane, REPAIR_STEM)
-    if not settings.get("reask_command") or not _answered_ok(built):
-        return _new_repair(plan, lane, tree, settings, note, stem)
-    continued = _continued_repair(plan, lane, tree, settings, note, built["session_id"], stem)
+def _repair_reply(plan, repair, tree, settings, note):
+    position = plan["lanes"][repair.lane]["steps"].index(repair.steps[0])
+    stem = "%s.%s" % (_step_stem(repair.lane, position), REPAIR_STEM)
+    if not settings.get("reask_command") or not repair.session:
+        return _new_repair(plan, repair, tree, settings, note, stem)
+    continued = _continued_repair(plan, repair, tree, settings, note, stem)
     if continued["state"] != "failed":
         return continued
-    return _new_repair(plan, lane, tree, settings, note, _attempt_stem(stem, True))
+    told = note if continued["returned"] is None else note + _retry_note(continued)
+    return _new_repair(plan, repair, tree, settings, told, _attempt_stem(stem, True))
 
 
-def _repaired_lane(plan, lane, tree, settings, note, built):
-    judged = _repair_reply(plan, lane, tree, settings, note, built)
-    if judged["state"] != "ok":
-        return judged
+def _repaired_lane(plan, repair, tree, settings, note):
+    lane = repair.lane
+    replied = _repair_reply(plan, repair, tree, settings, _about_the_steps(plan, repair) + note)
+    if replied["state"] != "ok":
+        return replied
+    judged = {
+        **replied,
+        "steps": [step_row(name, LANE_HELD, None, replied["session_id"]) for name in repair.steps],
+    }
     landed = _landed(plan, lane, tree, judged, settings["run_dir"], settings["worker"]["header"])
     if landed["state"] == "ok":
         isolation.discard_landed_folders(isolation.lane_folders(settings["run_dir"], lane))
@@ -3856,16 +4653,27 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
     }
     foreign = _foreign_writes(plan, msp, tree, {int(key): record for key, record in freed.items()})
     earlier = freed[str(lane)]
+    mended = _held_names(repaired)
     return {
         **freed,
         str(lane): {
             **_keeping_outside_writes(earlier, repaired),
+            "steps": [
+                {**row, "session_id": repaired["session_id"]} if row["name"] in mended else row
+                for row in step_rows(plan, lane, earlier)
+            ],
             "foreign_writes": _carried_foreign(
                 earlier.get("foreign_writes") or (),
                 [{**entry, "suspects": [lane]} for entry in foreign],
             ),
         },
     }
+
+
+REPAIR_STOPS = {
+    "failed": "the repair of Lane %d failed: %s",
+    LANE_UNDECIDED: "the repair of Lane %d needs a decision: %s",
+}
 
 
 def _repair_result(state, lanes, outcomes):
@@ -3876,9 +4684,9 @@ def _repair_result(state, lanes, outcomes):
             (record["reason"] for _, record in outcomes if record["state"] == LANE_PARKED), None
         ),
         "failed": tuple(
-            "the repair of Lane %d failed: %s" % (lane, record["reason"])
+            REPAIR_STOPS[record["state"]] % (lane, record["reason"])
             for lane, record in outcomes
-            if record["state"] == "failed"
+            if record["state"] in REPAIR_STOPS
         ),
     }
 
@@ -3886,9 +4694,10 @@ def _repair_result(state, lanes, outcomes):
 def _repair_lanes(plan, msp, tree, state, settings, gated):
     lanes = state["lanes"]
     outcomes = ()
-    for lane, failing in sorted(_failing_by_lane(plan, gated["gate"]).items()):
-        note = _repair_note(settings, msp, failing, _left_out_note(tree, lanes.get(str(lane))))
-        record = _repaired_lane(plan, lane, tree, settings, note, lanes.get(str(lane)) or {})
+    for repair in _failing_repairs(plan, lanes, gated["gate"]):
+        lane = repair.lane
+        note = _repair_note(settings, msp, repair.failing, _left_out_note(tree, lanes.get(str(lane))))
+        record = _repaired_lane(plan, repair, tree, settings, note)
         outcomes = outcomes + ((lane, record),)
         if record["state"] == "ok":
             lanes = _with_repair(plan, msp, tree, lanes, lane, record)
@@ -3944,7 +4753,9 @@ def _reach_note(plan, msp, reached):
 def _repair_reached(plan, msp, tree, state, settings, reached, lane):
     lanes = state["lanes"]
     note = _reach_note(plan, msp, reached)
-    record = _repaired_lane(plan, lane, tree, settings, note, lanes[str(lane)])
+    last = step_rows(plan, lane, lanes[str(lane)])[-1]
+    repair = StepRepair(lane, (last["name"],), last["session_id"], ())
+    record = _repaired_lane(plan, repair, tree, settings, note)
     repaired = _with_repair(plan, msp, tree, lanes, lane, record) if record["state"] == "ok" else lanes
     return _repair_result(state, repaired, ((lane, record),))
 
@@ -4332,6 +5143,21 @@ def _both_holds(unlocked, reach_hold):
     return {**unlocked, "reason": "%s; %s" % (unlocked["reason"], reach_hold["reason"])}
 
 
+HELD_ON_THE_GATE = (
+    ("%s failed against the finished work", fails_with_the_work),
+    ("%s " + PASSES_WITHOUT_THE_WORK, proves_nothing),
+)
+
+
+def _gate_hold_reason(failing, branch):
+    named = tuple(
+        (sentence, ", ".join(property_key(entry["file"], entry["test"]) for entry in failing if held(entry)))
+        for sentence, held in HELD_ON_THE_GATE
+    )
+    causes = " and ".join(sentence % names for sentence, names in named if names)
+    return "%s, so %s was committed and not pushed" % (causes, branch)
+
+
 def _held_back(gated, branch, hook_refusal=None, unlocked=None, reach_hold=None):
     if gated["gate"] is None:
         return {"state": MSP_GATE_FAILED, "reason": GATE_UNRUN % (branch, gated["gate_error"])}
@@ -4346,8 +5172,7 @@ def _held_back(gated, branch, hook_refusal=None, unlocked=None, reach_hold=None)
         return _both_holds(unlocked, reach_hold)
     return {
         "state": MSP_GATE_FAILED,
-        "reason": "%s failed against the finished work, so %s was committed and not pushed"
-        % (", ".join(property_key(entry["file"], entry["test"]) for entry in failing), branch),
+        "reason": _gate_hold_reason(failing, branch),
     }
 
 
@@ -5130,15 +5955,17 @@ def _msp_lock(plan, entry, settings, command, models, sandbox, base):
     if not _holds_referee(slice_paths) and not missing_paths(settings["repo"], base, slice_paths):
         return lock_record("ok", ALREADY_LOCKED % (", ".join(slice_paths), base[:12]), commit=base)
     first = _lock_attempt(plan, entry, settings, command, models, sandbox, base)
-    if first["state"] != "failed":
+    if first["state"] != "failed" or misses_a_target(first.get("returned")):
         return first
+    failed = first
     if settings.get("reask_command") and _answered_ok(first):
         continued = _continued_lock(plan, entry, settings, models, sandbox, base, first)
-        if continued["state"] != "failed" or _answered_ok(continued):
+        settled = _answered_ok(continued) or misses_a_target(continued.get("returned"))
+        if continued["state"] != "failed" or settled:
             return continued
-    return _lock_attempt(
-        plan, entry, settings, command, models, sandbox, base, RETRY_NOTE % first["reason"]
-    )
+        if continued.get("returned") is not None:
+            failed = {**continued, "reason": "%s; %s" % (first["reason"], continued["reason"])}
+    return _lock_attempt(plan, entry, settings, command, models, sandbox, base, _retry_note(failed))
 
 
 def commit_exists(repo, commit):
@@ -5396,6 +6223,7 @@ def execute(
     prompt_template=None,
     max_output=MAX_OUTPUT,
     reach_command=None,
+    folded_checks=(),
 ):
     prior = prior_state(run_dir, plan, resume)
     header = carried_header(header, prior)
@@ -5449,6 +6277,7 @@ def execute(
         "gate_setup": gate_setup,
         "reach_command": reach_command,
         "gate_classes": tuple(gate_classes or ()),
+        "folded_checks": tuple(folded_checks),
         "sandbox": sandbox,
         "at_once": max(1, int(concurrency)),
         "seeds": seeds,
@@ -5530,7 +6359,8 @@ def execute(
     def on_lane(lane, record):
         nonlocal state
         state = write_state(run_dir, {**state, "lanes": {**state["lanes"], str(lane): record}})
-        notify(observer, "lane-settled", {"lane": lane, "record": record})
+        if not lane_unfinished(plan, record):
+            notify(observer, "lane-settled", {"lane": lane, "record": record})
 
     already = {
         int(index) for index, record in state["lanes"].items() if (record or {}).get("state") == "ok"
@@ -5554,6 +6384,7 @@ def execute(
         stopped=stopped,
         prompt_template=prompt_template,
         max_output=max_output,
+        step_gate=_step_gate(plan, state, settings),
     )
     notify(
         observer,
@@ -5685,7 +6516,7 @@ class RelockUnusable(RuntimeError):
     pass
 
 
-Relocked = collections.namedtuple("Relocked", ("paths", "refused"))
+Relocked = collections.namedtuple("Relocked", ("paths", "refused", "unjudged"))
 
 
 def relock_journal(run_dir, msp):
@@ -5714,6 +6545,40 @@ def read_relock_journal(run_dir, msp):
     if _journal_fault(held):
         raise ResumeError("%s is not the relock journal mitosis wrote" % path)
     return tuple(held["relocked"])
+
+
+UNJUDGED_KEYS = ("unjudged",)
+
+
+def unjudged_record(run_dir, msp):
+    return os.path.join(run_dir, RELOCK_DIR, "unjudged-msp-%d.json" % msp)
+
+
+def _unjudged_fault(held):
+    if not isinstance(held, dict) or tuple(held) != UNJUDGED_KEYS:
+        return True
+    paths = held["unjudged"]
+    return not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths)
+
+
+def unjudged_checks(run_dir, msp):
+    path = unjudged_record(run_dir, msp)
+    if not os.path.lexists(path):
+        return frozenset()
+    try:
+        held = read_json(path)
+    except (OSError, ValueError) as error:
+        raise ResumeError("%s is not the record of unjudged checks mitosis wrote: %s" % (path, error))
+    if _unjudged_fault(held):
+        raise ResumeError("%s is not the record of unjudged checks mitosis wrote" % path)
+    return frozenset(held["unjudged"])
+
+
+def _record_unjudged(run_dir, msp, unjudged, settled=()):
+    earlier = unjudged_checks(run_dir, msp)
+    left = (earlier - frozenset(settled)) | frozenset(unjudged)
+    if left != earlier:
+        write_json(unjudged_record(run_dir, msp), {"unjudged": sorted(left)})
 
 
 def relocks_held(plan, run_dir, msp):
@@ -5803,6 +6668,89 @@ def _relock_subject(plan, state, run_dir, label):
 def _folded_checks(authored, holders):
     return tuple(
         dict.fromkeys(path for path in (_norm(named) for named in authored) if path not in holders)
+    )
+
+
+UNBUILT_CHECK = "no Lane has built the Step it judges"
+
+
+def _landed_steps(plan, state, msp):
+    return tuple(
+        step
+        for index in _msp_lanes(plan, msp)
+        if (state["lanes"].get(str(index)) or {}).get("commit")
+        for step in _committed_names(plan, index, state["lanes"][str(index)])
+    )
+
+
+def _committed_names(plan, lane, record):
+    return tuple(row["name"] for row in step_rows(plan, lane, record) if row["state"] == STEP_COMMITTED)
+
+
+def _files_of(plan, names):
+    steps = _steps_by_name(plan)
+    return frozenset(_norm(path) for name in names for path in steps[name].get("files") or ())
+
+
+def _unbuilt_checks(plan, state, msp, authored):
+    landed = _landed_steps(plan, state, msp)
+    if not landed:
+        return tuple(authored)
+    pending = tuple(name for name in plan["msps"][msp]["steps"] if name not in landed)
+    unbuilt = _files_of(plan, pending) - _files_of(plan, landed)
+    return tuple(path for path in authored if path in unbuilt)
+
+
+def _landed_head(plan, state, msp, tree, head):
+    lanes = {int(index): record for index, record in (state.get("lanes") or {}).items()}
+    built = _msp_head(tree["path"], plan, msp, lanes)
+    return built if built is not None and _reaches(tree["path"], built, head) else None
+
+
+def _changed_unbuilt(plan, state, msp, tree, head, base, authored, unbuilt, earlier):
+    if not unbuilt and not earlier:
+        return (), ()
+    current = _committed_entries(tree["path"], head)
+    producers = tuple(
+        _landed_head(plan, state, holder, tree, head) for holder in core.msp_merges(plan).get(msp, ())
+    )
+    inherited = tuple(
+        _committed_entries(tree["path"], commit) for commit in (base, *producers) if commit is not None
+    )
+    landed = _landed_head(plan, state, msp, tree, head)
+    built = inherited if landed is None else (*inherited, _committed_entries(tree["path"], landed))
+    listed = (
+        _files_of(plan, tuple(item["name"] for item in plan.get("items") or ()))
+        | frozenset(authored)
+        | frozenset(_norm(path) for path in plan.get("locked") or ())
+    )
+
+    def held_in(commits, path):
+        return any(current.get(path) == found.get(path) for found in commits)
+
+    undeclared = tuple(
+        path
+        for path in sorted(frozenset(current).union(*inherited))
+        if unbuilt
+        and path not in listed
+        and referee.in_test_location(path)
+        and not held_in(built, path)
+    )
+    changed = (*(path for path in unbuilt if not held_in(inherited, path)), *undeclared)
+    settled = tuple(path for path in sorted(earlier | frozenset(unbuilt)) if held_in(inherited, path))
+    return changed, settled
+
+
+def _unbuilt_classes(plan, state, msp, locked):
+    landed = _landed_steps(plan, state, msp)
+    return tuple(
+        {
+            "test": property_key(entry["file"], entry["test"]),
+            "class": "not-applicable",
+            "reason": UNBUILT_CHECK,
+        }
+        for entry in msp_properties(plan, msp)
+        if entry["file"] is not None and entry["step"] not in landed and _norm(entry["file"]) not in locked
     )
 
 
@@ -6002,10 +6950,10 @@ def _relocked(plan, state, settings, label, repairable, authored):
         _norm(path): commit
         for path, commit in referee_holders(plan, state, msp, state["base_commit"]).items()
     }
-    folded = _folded_checks(authored, holders)
+    authored_checks = _folded_checks(authored, holders)
+    unbuilt = _unbuilt_checks(plan, state, msp, authored_checks)
+    folded = tuple(path for path in authored_checks if path not in unbuilt)
     locked = tuple(holders) + folded
-    if not locked:
-        return Relocked((), None)
     built = _built_commit(plan, state, msp, tree, head) if folded else None
     own = _live_relocks(tree["path"], head, read_relock_journal(run_dir, msp))
     live = _live_relocks(tree["path"], head, relocks_held(plan, run_dir, msp))
@@ -6014,6 +6962,9 @@ def _relocked(plan, state, settings, label, repairable, authored):
         for commit in frozenset((head, *live, *holders.values(), *((built,) if built else ())))
     }
     current = listed[head]
+    unjudged, settled = _changed_unbuilt(
+        plan, state, msp, tree, head, base, authored_checks, unbuilt, unjudged_checks(run_dir, msp)
+    )
     proved = {
         path: (listed[holders.get(path, built)].get(path),)
         + tuple(listed[commit].get(path) for commit in live)
@@ -6021,7 +6972,15 @@ def _relocked(plan, state, settings, label, repairable, authored):
     }
     changed = tuple(path for path in locked if current.get(path) not in proved[path])
     if not changed:
-        return Relocked((), None)
+        _record_unjudged(run_dir, msp, unjudged, settled)
+        return Relocked((), None, unjudged)
+    settings = {
+        **settings,
+        "gate_classes": (
+            *_unbuilt_classes(plan, state, msp, frozenset(locked)),
+            *settings["gate_classes"],
+        ),
+    }
     named = frozenset(_norm(path) for path in repairable)
     checks = _relock_checks(plan, msp, frozenset(locked), settings.get("gate_classes"))
     refusal = (
@@ -6048,13 +7007,15 @@ def _relocked(plan, state, settings, label, repairable, authored):
         )
     )
     if refusal is not None:
-        return Relocked((), refusal)
+        _record_unjudged(run_dir, msp, unjudged)
+        return Relocked((), refusal, unjudged)
     record = locked_record(
         settings["repo"], tree["branch"], head, [path for path in locked if path in current]
     )
     write_state(run_dir, _msp_record(_state_as_held_now(run_dir, state), msp, referee=record))
     write_json(relock_journal(run_dir, msp), {"relocked": [*own, head]})
-    return Relocked(changed, None)
+    _record_unjudged(run_dir, msp, unjudged, (*settled, *changed))
+    return Relocked(changed, None, unjudged)
 
 
 def relock(

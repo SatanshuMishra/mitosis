@@ -24,7 +24,7 @@ PARENT = "pipeline/demo.20261201T095900Z"
 
 CLOSED_AT = "2026-12-01T10:05:00Z"
 
-LANE_STATES = {"ok": 1, "failed": 0, "blocked": 0, "merge_blocked": 0, "held": 0, "parked_limit": 0, "interrupted": 0}
+LANE_STATES = {"ok": 1, "failed": 0, "blocked": 0, "merge_blocked": 0, "held": 0, "parked_limit": 0, "needs_decision": 0, "interrupted": 0}
 
 
 def at(text):

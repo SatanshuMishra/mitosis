@@ -257,11 +257,11 @@ class Facts(unittest.TestCase):
             {"check": "tests/t.py::one", "result": "Not run: the gate does not apply to it"},
         )
 
-    def a_guard_or_inert_verdict_an_earlier_version_recorded_reads_as_passing_both_ways(self):
+    def a_guard_or_inert_verdict_reads_as_passing_both_ways(self):
         import pr_facts
 
         recorded = {"step": "a", "file": "tests/t.py", "test": "one", "with_work": 0, "reverted": 0}
-        for outcome in ("not-applicable", "inert"):
+        for outcome in ("pass", "not-applicable", "inert"):
             gate = {"commit": GATED, "properties": [{**recorded, "outcome": outcome}]}
             self.assertEqual(
                 pr_facts.facts(HEADER, first_plan(), 0, gate)["testing"][0],

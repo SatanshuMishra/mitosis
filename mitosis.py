@@ -49,6 +49,7 @@ LANE_EXIT = {
     "blocked": 11,
     "merge-blocked": 12,
     run.LANE_PARKED: 13,
+    run.LANE_UNDECIDED: 23,
 }
 
 MSP_EXIT = {
@@ -57,6 +58,7 @@ MSP_EXIT = {
     run.MSP_UNCHANGED: EXIT_SHIPPED,
     run.MSP_COMMITTED: EXIT_SHIPPED,
     run.MSP_BLOCKED: 11,
+    run.MSP_PARTLY_BUILT: 10,
     "ship-failed": 22,
     run.MSP_REFEREE_REVERTED: EXIT_REFEREE,
     run.MSP_PARKED: 13,
@@ -64,7 +66,7 @@ MSP_EXIT = {
 
 EXIT_HELD = 21
 
-EXIT_SEVERITY = (9, 7, 8, 21, 22, 10, 12, 11, 13, 6, 4)
+EXIT_SEVERITY = (9, 7, 8, 21, 22, 23, 10, 12, 11, 13, 6, 4)
 
 EXIT_MEANING = {
     EXIT_SHIPPED: "every MSP reached shipped, pushed, unchanged or committed; anything reported "
@@ -85,6 +87,8 @@ EXIT_MEANING = {
     LANE_EXIT["merge-blocked"]: "a producer branch would not merge",
     LANE_EXIT[run.LANE_PARKED]: "a Worker stopped at a usage limit; the run is parked: pass "
     "--resume after the limit resets",
+    LANE_EXIT[run.LANE_UNDECIDED]: "a measured target was not reached, and whoever started the run "
+    "must decide what to do about it: decisions holds each measurement",
     EXIT_HELD: "an MSP was held back instead of pushed: an acceptance test fails against the "
     "finished work, the gate could not run, the lock of its checks failed, the repository's hook "
     "refused the whole change, or the work could not be committed",
@@ -1723,6 +1727,14 @@ def shape_lines(items, shared_files=()):
     ) + (scalar_text(shape.scalars(items, shared_files)),)
 
 
+def fused_lane_lines(plan):
+    return shape.fused_lane_notices(
+        plan.get("items") or [],
+        tuple(lane["steps"] for lane in plan.get("lanes") or ()),
+        plan.get("shared_files") or (),
+    )
+
+
 def empty_manifests(items):
     return [gap for gap in shape.manifest_gaps(items) if gap["reached"] == 0]
 
@@ -2115,6 +2127,13 @@ def outcome_lines(plan, state, run_dir, code):
         lines = lines + (
             "Lane %d: %s%s" % (index, record.get("state") or "never ran", " (%s)" % reason if reason else ""),
         )
+        rows = run.step_rows(plan, index, record)
+        if len(rows) > 1:
+            lines = lines + tuple(
+                "  Step %s: %s%s"
+                % (row["name"], row["state"], " at %s" % row["commit"][:12] if row["commit"] else "")
+                for row in rows
+            )
     msp_records = state.get("msps") or {}
     for index in range(len(plan.get("msps") or [])):
         record = msp_records.get(str(index)) or {}
@@ -2138,6 +2157,7 @@ def _lane_summary(plan, state, outputs_kept=True):
             "lane": index,
             "msp": _label(plan, lane["msp"]),
             "steps": list(lane.get("steps") or ()),
+            "step_states": run.step_rows(plan, index, records.get(str(index))),
             "session": None,
             "state": (records.get(str(index)) or {}).get("state"),
             "reason": _whole((records.get(str(index)) or {}).get("reason")),
@@ -2169,7 +2189,9 @@ def _msp_summary(plan, state):
                 "msp": _label(plan, index),
                 "state": record.get("state"),
                 "reason": _whole(record.get("reason")),
-                "branch": shipped.get("branch"),
+                "branch": run.msp_branch(state, index)
+                if record.get("state") == run.MSP_PARTLY_BUILT
+                else shipped.get("branch"),
                 "base": shipped.get("base"),
                 "pull_request": shipped.get("pull_request") or None,
                 "title": shipped.get("title"),
@@ -2297,6 +2319,39 @@ def _attention(plan, lanes, msps):
     return lines
 
 
+def _decisions(plan, state):
+    records = (state or {}).get("lanes") or {}
+    return [
+        {
+            "msp": _label(plan, lane["msp"]),
+            "lane": index,
+            "steps": [
+                row["name"]
+                for row in run.step_rows(plan, index, records[str(index)])
+                if row["state"] == run.LANE_UNDECIDED
+            ],
+            **check,
+        }
+        for index, lane in enumerate(plan.get("lanes") or [])
+        if (records.get(str(index)) or {}).get("state") == run.LANE_UNDECIDED
+        for check in records[str(index)]["returned"]["checks"]
+    ]
+
+
+DECISION_ATTENTION = {
+    run.UNREACHED_TARGET: "decision needed on Lane %d (%s) of MSP %s, a target was not reached: %s",
+    "failed": "Lane %d (%s) of MSP %s stopped for a decision with this check failing too: %s",
+}
+
+
+def _decision_attention(decisions):
+    return [
+        DECISION_ATTENTION[entry["outcome"]]
+        % (entry["lane"], ", ".join(entry["steps"]), entry["msp"], run.CHECK_TRIED % entry)
+        for entry in decisions
+    ]
+
+
 COUPLING_NAMED = 8
 
 
@@ -2340,6 +2395,7 @@ def summary(plan, state, run_dir, code, referee=None, troubles=()):
     lanes = _lane_summary(plan or {}, state, run_dir is not None)
     msps = _msp_summary(plan or {}, state)
     coupling = _coupling_summary(plan or {})
+    decisions = _decisions(plan or {}, state)
     return {
         "version": core.__version__,
         "plan_id": (plan or {}).get("plan_id"),
@@ -2352,7 +2408,9 @@ def summary(plan, state, run_dir, code, referee=None, troubles=()):
         "referee": referee,
         "findings": findings(state, plan or {}),
         "sandbox": sandbox_of(state),
-        "attention": _lock_attention(state, plan or {})
+        **({"decisions": decisions} if decisions else {}),
+        "attention": _decision_attention(decisions)
+        + _lock_attention(state, plan or {})
         + _attention(plan or {}, lanes, msps)
         + list(troubles)
         + _coupling_attention((plan or {}).get("coupling_review") or []),
@@ -2438,7 +2496,7 @@ def report(plan, state, decomposed, root, run_dir, code, from_items, decisions=N
         decision_lines(decisions, from_items, root),
         constraint_lines(decomposed, from_items),
         drift_lines(steps, root),
-        shape_lines(steps.get("items") or [], steps.get("shared_files")),
+        shape_lines(steps.get("items") or [], steps.get("shared_files")) + fused_lane_lines(steps),
         split_lines(plan, state),
         gate_lines(plan, state),
         reconcile_lines(plan, state),
@@ -2490,6 +2548,7 @@ def execute(args, plan, models, run_dir, repo, root, base=None):
             reask_command=args.reask_command,
             prompt_template=args.prompt_template,
             max_output=args.max_output_bytes,
+            folded_checks=check_author_files(args, plan),
         ), None
     except (run.ConfigError, run.ResumeError) as error:
         raise Refusal(str(error))
@@ -2650,6 +2709,7 @@ def run_stages(args, repo, root, models, charter, graph, run_dir):
     run.write_json(os.path.join(run_dir, ITEMS_FILE), items)
     if plan.get("msps"):
         made_trees_root(trees_root_of(args, root))
+        _print(fused_lane_lines(plan))
         state, failure = execute(args, plan, models, run_dir, repo, root, base)
     else:
         run.write_json(os.path.join(run_dir, run.PLAN_FILE), plan)
@@ -2693,6 +2753,22 @@ def folds_as_planned(args, plan, items, root):
     return _step_files(folded, sliced_paths(plan)) == _step_files(plan.get("items") or ())
 
 
+def _unsliced_files(plan, items):
+    sliced = sliced_paths(plan)
+    return tuple(
+        path
+        for author in core.check_author_steps(items)
+        for path in core._files(author)
+        if referee.normalised(path) not in sliced
+    )
+
+
+def check_author_files(args, plan):
+    if not plan.get(FOLDED_KEY) or not args.items:
+        return ()
+    return _unsliced_files(plan, read_items(os.path.abspath(args.items)))
+
+
 def folded_check_files(args, plan, root):
     folded = list(plan.get(FOLDED_KEY) or ())
     if not folded:
@@ -2703,13 +2779,7 @@ def folded_check_files(args, plan, root):
             "--items does not fold into the Steps plan %s holds, so the files of its check-author "
             "Steps %s cannot be read from it" % (plan.get("plan_id"), ", ".join(folded))
         )
-    sliced = sliced_paths(plan)
-    return tuple(
-        path
-        for author in core.check_author_steps(items)
-        for path in core._files(author)
-        if referee.normalised(path) not in sliced
-    )
+    return _unsliced_files(plan, items)
 
 
 def relocked(args, repo, root, run_dir):
@@ -2756,7 +2826,8 @@ def relock_run(args):
         return ended_without_summary(
             EXIT_USAGE, RELOCK_UNUSABLE, RELOCK_UNJUDGED % (type(error).__name__, error)
         )
-    _print((json.dumps({"relocked": list(outcome.paths), "refused": outcome.refused}),))
+    unjudged = {"unjudged": list(outcome.unjudged)} if outcome.unjudged else {}
+    _print((json.dumps({"relocked": list(outcome.paths), "refused": outcome.refused, **unjudged}),))
     return EXIT_SHIPPED if outcome.refused is None else EXIT_RELOCK_REFUSED
 
 

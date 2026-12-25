@@ -467,7 +467,7 @@
           "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
           "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
           "unit": "id",
-          "includes": "The dispatched Worker's session.",
+          "includes": "The first session of the Lane in this run; a Lane that needed a second one still starts once.",
           "excludes": "Sessions of structure and brief calls.",
           "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
           "readers": [
@@ -554,7 +554,7 @@
           "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
           "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
           "unit": "id",
-          "includes": "The dispatched Worker's session.",
+          "includes": "The session the Lane's record ended with; spend counts every session its Steps used.",
           "excludes": "Sessions of structure and brief calls.",
           "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
           "readers": [
@@ -570,7 +570,7 @@
           "unit": "none",
           "includes": "The state only.",
           "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
+          "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; needs-decision when its Worker measured a required target it could not reach, so whoever started the run must decide; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
           "readers": [
             "owner",
             "pipeline"
@@ -583,6 +583,7 @@
             "merge-blocked",
             "held",
             "parked-limit",
+            "needs-decision",
             "interrupted"
           ]
         },
@@ -807,7 +808,7 @@
           "unit": "none",
           "includes": "The state only.",
           "excludes": "The MSP's reason and pull-request text, which the store never holds.",
-          "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
+          "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; partly-built when at least one Step is committed on its branch and one failed, so nothing was pushed and --resume continues it; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
           "readers": [
             "owner",
             "pipeline"
@@ -820,6 +821,7 @@
             "committed",
             "ship-failed",
             "blocked",
+            "partly-built",
             "referee-reverted",
             "gate-failed",
             "parked"
@@ -1242,6 +1244,20 @@
             ],
             "question": "How did this invocation's Lanes end?"
           },
+          "needs_decision": {
+            "type": "integer",
+            "description": "The number of Lanes that ended needs-decision.",
+            "measured_from": "Counted by mitosis as it ran.",
+            "unit": "count",
+            "includes": "This invocation's Lanes in that state.",
+            "excludes": "Other states.",
+            "reading": "0 means none; higher means more.",
+            "readers": [
+              "owner",
+              "pipeline"
+            ],
+            "question": "How did this invocation's Lanes end?"
+          },
           "interrupted": {
             "type": "integer",
             "description": "The number of Lanes this invocation dispatched whose Worker was still running when it stopped.",
@@ -1373,6 +1389,20 @@
           "blocked": {
             "type": "integer",
             "description": "The number of MSPs that ended blocked.",
+            "measured_from": "Counted by mitosis as it ran.",
+            "unit": "count",
+            "includes": "This invocation's MSPs in that state.",
+            "excludes": "Other states.",
+            "reading": "0 means none; higher means more.",
+            "readers": [
+              "owner",
+              "pipeline"
+            ],
+            "question": "How many MSPs reached a pull request?"
+          },
+          "partly_built": {
+            "type": "integer",
+            "description": "The number of MSPs that ended partly-built: at least one Step committed on the branch and one failed.",
             "measured_from": "Counted by mitosis as it ran.",
             "unit": "count",
             "includes": "This invocation's MSPs in that state.",
@@ -1782,7 +1812,7 @@
               "description": "The fresh session id mitosis offered the Lane's Worker through {session_id}.",
               "measured_from": "A UUID version 4 made for the dispatch and kept in the Lane record.",
               "unit": "id",
-              "includes": "The dispatched Worker's session.",
+              "includes": "The session the Lane's record ended with; spend counts every session its Steps used.",
               "excludes": "Sessions of structure and brief calls.",
               "reading": "Null when the dispatch template does not use {session_id}, so the Worker's spend cannot be found.",
               "readers": [
@@ -1798,7 +1828,7 @@
               "unit": "none",
               "includes": "The state only.",
               "excludes": "The Lane's reason, Worker notes and output, which the store never holds.",
-              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
+              "reading": "ok built and committed; failed exited non-zero or returned failed; blocked by a producer; merge-blocked when a producer branch would not merge; held while committed work waits to land; parked-limit when its Worker stopped at a usage limit, or it was not dispatched after another Lane did, so --resume runs it again after the limit resets; needs-decision when its Worker measured a required target it could not reach, so whoever started the run must decide; interrupted when this invocation dispatched it and its Worker was still running when the invocation stopped, on a signal or on an exit that ended the dispatch early; a recorded state only, which the state file never holds.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1811,6 +1841,7 @@
                 "merge-blocked",
                 "held",
                 "parked-limit",
+                "needs-decision",
                 "interrupted"
               ]
             },
@@ -1879,7 +1910,7 @@
               "unit": "none",
               "includes": "The state only.",
               "excludes": "The MSP's reason and pull-request text, which the store never holds.",
-              "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
+              "reading": "shipped opened a pull request; pushed pushed without one; unchanged added nothing; committed held on its local branch; ship-failed when a commit, push or pull-request command failed; blocked by a Lane or a producer MSP; partly-built when at least one Step is committed on its branch and one failed, so nothing was pushed and --resume continues it; referee-reverted when a Worker wrote a referee path, which mitosis restored before holding the MSP back ungated and unpushed; gate-failed when its gate judged weak, inert or inconclusive or could not run, so mitosis committed the branch and held it back unpushed; parked when one of its Lanes, or a producer MSP, is parked at a usage limit, so --resume picks it up after the limit resets.",
               "readers": [
                 "owner",
                 "pipeline"
@@ -1892,6 +1923,7 @@
                 "committed",
                 "ship-failed",
                 "blocked",
+                "partly-built",
                 "referee-reverted",
                 "gate-failed",
                 "parked"
@@ -2418,7 +2450,7 @@
     {
       "name": "lane_states",
       "question": "How did the Lanes end across runs?",
-      "sql": "SELECT 'ok' AS state, coalesce(sum(lane_states.ok), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'failed' AS state, coalesce(sum(lane_states.failed), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'blocked' AS state, coalesce(sum(lane_states.blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'merge-blocked' AS state, coalesce(sum(lane_states.merge_blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'held' AS state, coalesce(sum(lane_states.held), 0) AS lanes FROM summaries WHERE plugin = 'mitosis'"
+      "sql": "SELECT 'ok' AS state, coalesce(sum(lane_states.ok), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'failed' AS state, coalesce(sum(lane_states.failed), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'blocked' AS state, coalesce(sum(lane_states.blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'merge-blocked' AS state, coalesce(sum(lane_states.merge_blocked), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'held' AS state, coalesce(sum(lane_states.held), 0) AS lanes FROM summaries WHERE plugin = 'mitosis' UNION ALL SELECT 'needs-decision' AS state, coalesce(sum(lane_states.needs_decision), 0) AS lanes FROM summaries WHERE plugin = 'mitosis'"
     },
     {
       "name": "gate_outcomes",

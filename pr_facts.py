@@ -199,7 +199,7 @@ def _probe_folded(_, total):
 
 def _recorded_guard(judged):
     return (
-        judged.get("outcome") == "not-applicable"
+        judged.get("outcome") in ("pass", "not-applicable")
         and judged.get("with_work") == 0
         and judged.get("reverted") == 0
     )

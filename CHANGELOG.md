@@ -3,6 +3,52 @@
 Each heading is a release of the mitosis plugin. An installed copy updates
 only when the version changes, so every release changes it.
 
+## 0.29.0 - 2026-12-25
+
+- A Lane is built one Step a turn. The same Worker session is asked for each
+  Step in order; when a Step's turn replies ok, mitosis runs that Step's own
+  acceptance tests and lands one commit for it. A Lane of one Step is built
+  and gated as before. Before, one session built every Step of a Lane before
+  mitosis looked at any of them, and a Lane of twelve Steps ran for three
+  hours with nothing committed.
+- A Step that fails is asked for once more in the same session with the
+  reason. When it fails again the Lane stops there: the Steps before it stay
+  committed, the later ones are not started, and the MSP ends `partly-built`
+  with exit 10. `--resume` continues at the failed Step. The state file and
+  the result carry one row per Step.
+- The next Step gets a new session, in a clone of the branch that holds the
+  committed Steps, only when the session can no longer continue well: its
+  transcript shows it was summarised, its last prompt was larger than half of
+  the model's context window, or it cannot be continued.
+- A failing acceptance test at the gate returns to the session of the Step
+  that owns it, and the metrics price every session a Lane used.
+- When one Lane holds Steps of several planned parts, mitosis prints one line
+  before the first Worker starts that names the parts and what joined them.
+- A Worker's reply may list its failing checks, each with what was measured,
+  the target and what was tried. A second attempt is told them, in every form
+  a second attempt takes. Before, a retry was told only that an earlier
+  attempt had failed.
+- A reply that names a measured target it cannot reach is not asked again and
+  not retried. Its Lane ends `needs-decision`, the run exits 23, and the
+  result lists each such check in `decisions` for whoever started the run.
+- A relock on a part where no Lane landed no longer exits 2. A check whose
+  content differs from the base there is listed as unjudged in the reply, on
+  success and on refusal, and kept for the gate.
+- The gate runs each folded check on the base as well. A folded check that
+  passes without the work proves nothing: its outcome is `inert` and its MSP
+  is held `gate-failed`, with one repair first.
+- The text a Worker's reply adds to a later prompt is bounded and cleaned of
+  NUL bytes, and a Worker command that cannot start fails its Lane instead of
+  stopping the run.
+- A Step whose tests could not run is asked about once; when its second reply
+  blames the environment the Step lands and the gate judges it. A Step's
+  check in a file a later Step of the part still has to write waits for the
+  gate. A relock on a Lane that stopped part-way counts only its committed
+  Steps as built.
+- A run built by 0.28.0 cannot be resumed by this release: its briefs differ
+  from the ones this release writes, and `--resume` refuses it with exit 3.
+- `docs/adr/0043`, `0044` and `0045` hold the reasons.
+
 ## 0.28.0 - 2026-12-23
 
 - `--reach-command TEMPLATE` runs the existing tests an MSP's change reaches,

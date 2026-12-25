@@ -208,6 +208,7 @@
         "committed",
         "ship-failed",
         "blocked",
+        "partly-built",
         "referee-reverted",
         "gate-failed",
         "parked"
@@ -220,7 +221,8 @@
         "blocked",
         "merge-blocked",
         "held",
-        "parked-limit"
+        "parked-limit",
+        "needs-decision"
       ]
     },
     "counts": {
@@ -780,6 +782,46 @@
         ]
       }
     },
+    "reported_check": {
+      "description": "One entry of a Worker return's checks, as h10-worker-return fixes it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "outcome",
+        "measured",
+        "target",
+        "tried"
+      ],
+      "properties": {
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "outcome": {
+          "enum": [
+            "failed",
+            "unreached-target"
+          ]
+        },
+        "measured": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "tried": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    },
     "bounded_return": {
       "type": "object",
       "additionalProperties": false,
@@ -811,6 +853,13 @@
         "notes": {
           "type": "string",
           "maxLength": 200
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/reported_check"
+          }
         }
       }
     },
@@ -854,6 +903,56 @@
             "type": "integer",
             "minimum": 0
           }
+        }
+      }
+    },
+    "step": {
+      "description": "One Step of a Lane. A state record lists the Steps that settled, in order; a Step absent from it has not started.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "state",
+        "commit",
+        "session_id",
+        "reason"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "committed",
+            "held",
+            "failed",
+            "parked-limit",
+            "needs-decision",
+            "not-started"
+          ]
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/commit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -1041,6 +1140,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/foreign_write"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
           }
         }
       }

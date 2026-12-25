@@ -701,7 +701,7 @@ class Dispatch(RepoCase):
         self.assertEqual(by_step["e"]["state"], "ok")
         self.assertEqual(by_step["c"]["state"], "ok", by_step["c"].get("reason"))
         m = next(int(i) for i, msp in enumerate(plan["msps"]) if "a" in msp["steps"])
-        self.assertIn("is failed", final["msps"][str(m)]["reason"])
+        self.assertIn("the Step a failed: ", final["msps"][str(m)]["reason"])
 
     def a_commit_msg_hook_never_refuses_a_landing(self):
         hook = os.path.join(self.repo, ".git", "hooks", "commit-msg")
@@ -2260,21 +2260,20 @@ class LaneSessions(RepoCase):
         branch = state["worktrees"][0]["branch"]
         return sh(["git", "log", "--reverse", "--format=%s", "main.." + branch], self.repo).splitlines()
 
-    def a_lane_lands_one_conventional_commit_naming_its_steps(self):
+    def each_step_lands_one_conventional_commit_naming_it(self):
         state = self.execute(self._plan(), accept="real", pr=None, no_push=True)
         branch = state["worktrees"][0]["branch"]
         bodies = sh(["git", "log", "--reverse", "--format=%b", "main.." + branch], self.repo)
-        self.assertEqual(self._landings(state), ["feat(ship): s0, s1, s2"])
+        self.assertEqual(self._landings(state), ["feat(ship): s0", "feat(ship): s1", "feat(ship): s2"])
         self.assertEqual([line for line in bodies.splitlines() if line], ["Do s0.", "Do s1.", "Do s2."])
 
-    def a_run_without_a_header_lands_one_chore_commit(self):
+    def a_run_without_a_header_lands_one_chore_commit_per_step(self):
         state = self.execute(self._plan(), accept="real", pr=None, no_push=True, header=None)
-        self.assertEqual(self._landings(state), ["chore: s0, s1, s2"])
+        self.assertEqual(self._landings(state), ["chore: s0", "chore: s1", "chore: s2"])
 
-    def a_shared_file_lane_builds_in_one_worker_session(self):
+    def a_shared_file_lane_passes_the_gate_with_every_steps_work(self):
         state = self.execute(self._plan(), accept="real", pr=None, no_push=True)
         self.assertEqual(state["lanes"]["0"]["state"], "ok")
-        self.assertEqual(self.marker(0).count("ran"), 1)
         msp = state["msps"]["0"]
         self.assertEqual(msp["state"], run.MSP_COMMITTED)
         self.assertEqual(msp["gate"]["outcome"], "pass")
@@ -2307,8 +2306,9 @@ class LaneSessions(RepoCase):
     def a_resume_after_every_lane_landed_builds_nothing_again(self):
         plan = self._plan()
         first = self.execute(plan, accept="real", pr=None, no_push=True)
+        built = self.marker(0)
         second = self.execute(plan, accept="real", pr=None, no_push=True, resume=True)
-        self.assertEqual(self.marker(0).count("ran"), 1)
+        self.assertEqual(self.marker(0), built)
         self.assertEqual(second["lanes"], first["lanes"])
         self.assertEqual(self._landings(second), self._landings(first))
 

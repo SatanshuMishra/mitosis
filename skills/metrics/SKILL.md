@@ -123,7 +123,7 @@ SELECT * FROM read_json('~/.plugin-metrics/plugin=mitosis/kind=summary/repo=*/*.
         'lane_width': 'BIGINT',
         'peak_parallel': 'BIGINT',
         'concurrency': 'BIGINT',
-        'lane_states': 'STRUCT("ok" BIGINT, "failed" BIGINT, "blocked" BIGINT, "merge_blocked" BIGINT, "held" BIGINT, "interrupted" BIGINT)',
+        'lane_states': 'STRUCT("ok" BIGINT, "failed" BIGINT, "blocked" BIGINT, "merge_blocked" BIGINT, "held" BIGINT, "needs_decision" BIGINT, "interrupted" BIGINT)',
         'lane_seconds': 'DOUBLE',
         'wall_seconds': 'DOUBLE',
         'msp_states': 'STRUCT("shipped" BIGINT, "pushed" BIGINT, "unchanged" BIGINT, "committed" BIGINT, "ship_failed" BIGINT, "blocked" BIGINT)',

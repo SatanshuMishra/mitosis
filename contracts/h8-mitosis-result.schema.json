@@ -140,6 +140,14 @@
         "sandbox-exec"
       ]
     },
+    "decisions": {
+      "description": "One entry per check a needs-decision Lane reported; absent when no Lane needs a decision.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    },
     "attention": {
       "type": "array",
       "items": {
@@ -178,6 +186,13 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "step_states": {
+          "description": "One row per Step of the Lane, in order, with the Steps that have not started.",
+          "type": "array",
+          "items": {
+            "$ref": "h9-mitosis-state.schema.json#/$defs/step"
           }
         },
         "session": {
@@ -475,7 +490,7 @@
       }
     },
     "msp": {
-      "description": "title and body are null unless the branch has been pushed; branch and base are null when the MSP never reached ship, or ship failed before any push.",
+      "description": "title and body are null unless the branch has been pushed; branch and base are null when the MSP never reached ship, or ship failed before any push, except that a partly-built MSP names the branch its committed Steps are on.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -648,6 +663,23 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "partly-built"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "branch": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       ]
     },
@@ -688,8 +720,10 @@
             "referee-reverted",
             "failed",
             "blocked",
+            "partly-built",
             "merge-blocked",
             "parked-limit",
+            "needs-decision",
             "parked",
             "gate-inconclusive",
             "ship-failed",
@@ -711,7 +745,8 @@
             12,
             13,
             21,
-            22
+            22,
+            23
           ]
         },
         "detail": {
@@ -883,6 +918,22 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "partly-built"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "exit": {
+                "const": 10
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "merge-blocked"
               }
             }
@@ -974,6 +1025,22 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "needs-decision"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "exit": {
+                "const": 23
+              }
+            }
+          }
         }
       ]
     },
@@ -1013,6 +1080,54 @@
               }
             }
           }
+        }
+      }
+    },
+    "decision": {
+      "description": "One check a needs-decision Lane reported: outcome unreached-target is a measured target it could not reach, failed is a check that also still fails; steps names the Steps that stopped there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "msp",
+        "lane",
+        "steps",
+        "check",
+        "outcome",
+        "measured",
+        "target",
+        "tried"
+      ],
+      "properties": {
+        "msp": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lane": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "check": {
+          "$ref": "h9-mitosis-state.schema.json#/$defs/reported_check/properties/check"
+        },
+        "outcome": {
+          "$ref": "h9-mitosis-state.schema.json#/$defs/reported_check/properties/outcome"
+        },
+        "measured": {
+          "$ref": "h9-mitosis-state.schema.json#/$defs/reported_check/properties/measured"
+        },
+        "target": {
+          "$ref": "h9-mitosis-state.schema.json#/$defs/reported_check/properties/target"
+        },
+        "tried": {
+          "$ref": "h9-mitosis-state.schema.json#/$defs/reported_check/properties/tried"
         }
       }
     }

@@ -61,9 +61,13 @@ _Avoid_: body file, pull request template
 The call of pull-request render --fields that mitosis makes at the start of a run that names a type and subject, with each MSP's worst-case facts, so a missing, old or refusing renderer stops the run before any Worker is dispatched.
 _Avoid_: preflight check, dry run
 
-**Lane commit**:
-The one commit a Lane's Worker session lands on its MSP's branch, with the subject `<type>(<scope>): <step names>`, its Steps' names joined by commas.
-_Avoid_: step commit, landing commit
+**Step commit**:
+The one commit mitosis lands on an MSP's branch for a Step once its Worker replied ok and the Step's own acceptance tests did not fail, with the subject `<type>(<scope>): <step name>`. A Lane of one Step leaves those tests to the gate.
+_Avoid_: lane commit, landing commit
+
+**Partly-built MSP**:
+An MSP with at least one Step committed on its branch and one that failed twice or missed a measured target, kept unpushed in the state partly-built so a resume continues at the failed Step.
+_Avoid_: half-built part, failed MSP
 
 ## Worker clones
 
@@ -86,7 +90,7 @@ An acceptance test a check author writes before the build, locked only when it f
 _Avoid_: frozen test, pinned test
 
 **Guard**:
-An acceptance test that passes with and without the work while another test of its Step fails without it, so it proves the work left that behaviour alone and not that the work exists. The lock accepts it, and at the gate it must pass against the finished work like any other test.
+An acceptance test that passes with and without the work while another test of its Step fails without it, so it proves the work left that behaviour alone and not that the work exists. The lock accepts it, and at the gate it must pass against the finished work like any other test. A check a relock left unjudged is never one.
 _Avoid_: regression test, no-op test
 
 **Probe files**:
@@ -98,8 +102,12 @@ The commit holding an MSP's locked checks on top of the feature base: the first 
 _Avoid_: test commit, base commit
 
 **Relock**:
-The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave the acceptance tests the change reaches passing at the MSP's head. The change reaches only the tests held by the locked files that differ from the content last proved when each of those files holds one and no other source file names it, and every acceptance test of the MSP otherwise. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time, except a built-in referee path a lock stage wrote, which is proved as a check its lock stage wrote.
+The proof a built run makes, on a caller's `--relock`, for a locked check a fix changed after the build: the changed check must be named, must hold no acceptance test of another MSP, must still fail on the MSP's base without the work wherever the locked check failed there, must not pass there where the locked check did not, and must leave the acceptance tests the change reaches passing at the MSP's head. The change reaches only the tests held by the locked files that differ from the content last proved when each of those files holds one and no other source file names it, and every acceptance test of the MSP otherwise. A relock that holds becomes the MSP's lock record at that head; one that is refused changes nothing. For a plan made from folded items, the files of the folded check-author Steps are the MSP's locked checks for a relock, although mitosis holds them at no other time, except a built-in referee path a lock stage wrote, which is proved as a check its lock stage wrote. A folded check no landed Lane's Steps write is an unjudged check and takes no part in the proof.
 _Avoid_: unlock, second lock stage
+
+**Unjudged check**:
+A folded check changed on an MSP's branch while no Lane that writes it had landed, so a relock had no built content to compare. The relock names it and keeps its path in the run dir until a later relock settles it, and the gate of the later build refuses it when it passes on the MSP's base. A changed test file no Step lists is kept beside it, and a check that may read one is treated the same.
+_Avoid_: skipped check, unproven check
 
 **Relock journal**:
 The file in the run dir, one per MSP, listing the commits at which a relock held. A commit the MSP's branch no longer descends from counts for nothing, and an MSP that merges another reads that MSP's journal beside its own.
@@ -120,11 +128,11 @@ A Lane's change to a file another Lane of its MSP owns that lands after that Lan
 _Avoid_: stray write, cross-Lane write, sibling write
 
 **Reached test**:
-A test the project already had that an MSP's change can affect, as the caller's reach command decides; the command runs once at the MSP's finished head, and one that fails there and passes on the base gets one repair by the Lane that landed last, then holds the MSP back.
+A test the project already had that an MSP's change can affect, as the caller's reach command decides; the command runs once at the MSP's finished head, and one that fails there and passes on the base gets one repair by the last Step of the Lane that landed last, then holds the MSP back.
 _Avoid_: affected test, regression suite
 
 **Repair**:
-One more turn of the Worker session that built the Lane, told which test failed and its output, in a clone that holds every Lane's landed work; a new session takes it only when that one cannot answer.
+One more turn of the Worker session that built the Step whose test failed, told which test failed and its output, in a clone that holds every Lane's landed work; a new session takes it only when that one cannot answer.
 _Avoid_: retry, fix round
 
 **Ignored file**:
@@ -132,11 +140,19 @@ A file in the Worker's worktree that the MSP's commit does not carry; it never r
 _Avoid_: stray, uncommitted write
 
 **Held-back MSP**:
-An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or with an existing test its change reaches failing after its repair, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
+An MSP with an acceptance test still failing against the finished work after its repair, one per fresh gate verdict, or with a folded check still passing without the work after it, or with an existing test its change reaches failing after its repair, or whose whole change a repository hook refused, whose gate could not run or whose lock failed, committed on its branch in the state gate-failed and never pushed.
 
 **Parked Lane**:
 A Lane whose Worker stopped at a usage limit, or that was not dispatched after one, recorded parked-limit so a resume runs it.
 _Avoid_: paused Lane, failed Lane
+
+**Unreached target**:
+A check that compares a measured number with a required target, which the Worker measured and could not reach within its brief's rules; the Worker marks it unreached-target in its reply's checks.
+_Avoid_: failed test, flaky check
+
+**Undecided Lane**:
+A Lane whose Worker reported an unreached target, recorded needs-decision and never asked again in that run, whose measurements come back in the result line's decisions list for whoever started the run to decide.
+_Avoid_: failed Lane, parked Lane
 
 **Finding**:
 One entry of the run's findings list: a Lane or MSP result, with its kind and its exit code; every kind but an undeclared write and a foreign write keeps the run from exit 0.

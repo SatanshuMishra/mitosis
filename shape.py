@@ -223,6 +223,99 @@ def _fused_findings(items, lanes, by_name, shared_files=()):
     ]
 
 
+FUSED_LANE = "Lane %d builds the planned parts %s together, joined by %s"
+
+
+def _part(items, index):
+    tag = items[index].get("msp")
+    return _name(items, index) if tag in (None, "") else str(tag)
+
+
+def _steps_named(items, members):
+    return "(Steps %s)" % _listed(tuple(_name(items, index) for index in members))
+
+
+def _file_joins(items, members, shared_files):
+    joint = core.joint_tests(items, shared_files)
+    holders = {}
+    for index in members:
+        for path in dict.fromkeys(core._files(items[index])):
+            if path not in joint:
+                holders[path] = holders.get(path, ()) + (index,)
+    return {path: held for path, held in holders.items() if len(held) > 1}
+
+
+def _joins_parts(items, members):
+    return len(frozenset(_part(items, index) for index in members)) > 1
+
+
+def _file_words(items, files):
+    shared = {path: held for path, held in files.items() if _joins_parts(items, held)}
+    if not shared:
+        return ()
+    named = _listed(tuple("%s %s" % (path, _steps_named(items, held)) for path, held in shared.items()))
+    return ("the shared file%s %s" % ("" if len(shared) == 1 else "s", named),)
+
+
+def _chain_words(items, chained):
+    return tuple(
+        "the after chain from Step %s to Step %s" % (_name(items, a), _name(items, b))
+        for a, b in chained
+        if _joins_parts(items, (a, b))
+    )
+
+
+def _interface_words(items, interfaced):
+    groups = {}
+    for pair in interfaced:
+        name = _group(items[pair[0]])
+        groups[name] = groups.get(name, ()) + pair
+    return tuple(
+        "contract_group %s, which no contract Step pins %s"
+        % (name, _steps_named(items, tuple(sorted(frozenset(members)))))
+        for name, members in groups.items()
+        if _joins_parts(items, members)
+    )
+
+
+def _waiting_words(items, members, links):
+    places = {index: place for place, index in enumerate(members)}
+    apart = core.union_find(len(members), tuple((places[a], places[b]) for a, b in links))
+    if len(apart) < 2:
+        return ()
+    tags = tuple(
+        frozenset(str(items[members[place]]["msp"]) for place in group if items[members[place]].get("msp"))
+        for group in apart
+    )
+    held = sorted(tag for tag in frozenset().union(*tags) if sum(tag in found for found in tags) > 1)
+    if not held:
+        return ("Lanes of one MSP that wait on each other",)
+    return tuple("the msp tag %s, whose Lanes wait on each other" % tag for tag in held)
+
+
+def fused_lane_notices(items, lanes, shared_files=()):
+    by_name = core._by_name(items)
+    _, chained, interfaced = core.lane_pairs(items, shared_files)
+    notices = ()
+    for number, steps in enumerate(lanes):
+        members = tuple(sorted(by_name[name] for name in steps))
+        if not _joins_parts(items, members):
+            continue
+        files = _file_joins(items, members, shared_files)
+        chains = tuple((a, b) for a, b in chained if a in members and b in members)
+        halves = tuple((a, b) for a, b in interfaced if a in members and b in members)
+        links = tuple((held[0], other) for held in files.values() for other in held[1:]) + chains + halves
+        joins = (
+            _file_words(items, files)
+            + _chain_words(items, chains)
+            + _interface_words(items, halves)
+            + _waiting_words(items, members, links)
+        )
+        parts = _listed(tuple(dict.fromkeys(_part(items, index) for index in members)))
+        notices = notices + (FUSED_LANE % (number, parts, _listed(joins)),)
+    return notices
+
+
 MANIFEST_NAMES = ("__init__.py", "index.ts", "index.js", "mod.rs", "index.d.ts")
 
 

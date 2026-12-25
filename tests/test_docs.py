@@ -444,7 +444,7 @@ class Docs(unittest.TestCase):
                 "0.3.0",
                 "--pr-impact",
                 "--render-command",
-                "<type>(<scope>): <steps>",
+                "<type>(<scope>): <step>",
             ):
                 self.assertIn(phrase, text, os.path.relpath(path, ROOT))
             for phrase in ("house format", "What changed", "Verified:", "Not verified:", "land Lane"):

@@ -165,17 +165,25 @@ class Builds(unittest.TestCase):
             "beta", ["a.py", finishes.TEST_FILE], "alpha", [{"file": finishes.TEST_FILE, "test": "A.also"}], ["alpha"]
         )
         completed, summary = scratch.built(
-            [alpha, beta], {"alpha": [{"writes": {"a.py": finishes.RIGHT, finishes.TEST_FILE: TWO_TESTS}}]}
+            [alpha, beta],
+            {
+                "alpha": [
+                    {"writes": {"a.py": finishes.RIGHT, finishes.TEST_FILE: finishes.PROPERTY_TEXT}},
+                    {"writes": {finishes.TEST_FILE: TWO_TESTS}},
+                ]
+            },
+            reask=scratch.continuing_worker(),
         )
         attempts = self._attempts()
-        self.assertEqual(len(attempts), 1, fixtures.tail(completed))
+        self.assertEqual(len(attempts), 2, fixtures.tail(completed))
+        self.assertEqual(len({attempt["session"] for attempt in attempts}), 1, fixtures.tail(completed))
         self._exit(completed, 0)
         task = attempts[0]["task"]
         self.assertLess(task.index("build alpha"), task.index("build beta"))
         record = finishes.msp_of(summary, "alpha")
         self.assertEqual(record["gate"]["counts"]["pass"], 2, fixtures.tail(completed))
         commits = scratch.checked("rev-list", "--count", "feature..mitosis/alpha").strip()
-        self.assertEqual(commits, "1")
+        self.assertEqual(commits, "2")
 
     def a_named_test_the_acceptance_command_cannot_run_goes_back_to_its_worker(self):
         scratch = self.scratch

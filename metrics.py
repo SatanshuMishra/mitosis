@@ -336,6 +336,7 @@ class Run:
     def observe(self, boundary, record):
         handlers = {
             "lane-dispatched": self.lane_dispatched,
+            "step-dispatched": self.step_dispatched,
             "lane-settled": self.lane_settled,
             "dispatch-ended": self.dispatch_ended,
             "gated": self.gated,
@@ -363,6 +364,11 @@ class Run:
             calls=self.seen["calls"] + (("worker", record.get("session_id")),),
         )
         self.append("lane.start", fields)
+
+    def step_dispatched(self, record):
+        call = ("worker", record.get("session_id"))
+        if call not in self.seen["calls"]:
+            self.remember(calls=(*self.seen["calls"], call))
 
     def lane_end_fields(self, lane, record, **ending):
         return {
