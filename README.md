@@ -157,6 +157,14 @@ reason for each test left unproven; and Trade-offs and open problems, for
 what reconcile, stacking or the build found. `--pr-door` is still accepted
 and no longer reaches the body.
 
+An MSP that changes a test file also gets a `Test files` row in Testing,
+counted between its base and its head: `3 changed, 120 lines added and 480
+removed; 2 new, 310 lines; 1 removed`. A clause that counts nothing is left
+out, a binary file is counted with no lines, and a renamed file counts as one
+new and one removed. A test file is one under a `test/`, `tests/`,
+`__tests__/`, `spec/`, `e2e/` or `integration_test/` folder, or one named
+`test_*`, `*_test.*`, `*.test.*` or `*.spec.*`, in any letter case.
+
 Every run that names `--pr-type` and `--pr-subject`, `--plan-only` and
 `--no-push` included, needs `--pr-impact` or `--pr-blast-radius`, and runs
 render on each MSP's facts before any Worker is dispatched, so a missing

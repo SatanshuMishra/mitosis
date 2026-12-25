@@ -37,6 +37,8 @@ IN_TESTS = (
 
 TEST_SEGMENTS = frozenset(("test", "tests", "__tests__", "spec", "specs", "e2e", "testdata"))
 
+TEST_FILE_FOLDERS = frozenset(("test", "tests", "__tests__", "spec", "e2e", "integration_test"))
+
 TEST_FILE_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*")
 
 LOCKED_LINE = re.compile(r"^\s*- Locked:(.*)$")
@@ -52,11 +54,18 @@ def normalised(path):
     return core._norm(str(path).replace("\\", "/"))
 
 
+def _named_as_test(name):
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in TEST_FILE_NAMES)
+
+
 def in_test_location(path):
     segments = normalised(path).lower().split("/")
-    if any(segment in TEST_SEGMENTS for segment in segments):
-        return True
-    return any(fnmatch.fnmatchcase(segments[-1], pattern) for pattern in TEST_FILE_NAMES)
+    return any(segment in TEST_SEGMENTS for segment in segments) or _named_as_test(segments[-1])
+
+
+def is_test_file(path):
+    *folders, name = path.lower().split("/")
+    return any(folder in TEST_FILE_FOLDERS for folder in folders) or _named_as_test(name)
 
 
 def _locked_path(line):

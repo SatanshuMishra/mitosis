@@ -273,6 +273,15 @@ class RepoCase(unittest.TestCase):
         sh(["git", "add", "-A"], self.repo)
         sh(["git", "commit", "-q", "-m", "seed existing implementation"], self.repo)
 
+    def commit_files(self, contents):
+        for relative, content in contents.items():
+            path = os.path.join(self.repo, relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write(content)
+        sh(["git", "add", "-A"], self.repo)
+        sh(["git", "commit", "-q", "-m", "change files"], self.repo)
+
     def worker_command(self, mode="ok"):
         script = os.path.join(self.tmp, "worker.py")
         if not os.path.exists(script):
@@ -1744,6 +1753,33 @@ class Reconcile(RepoCase):
         self.assertEqual(findings["crossing"], [])
         self.assertFalse(findings["fatal"])
 
+    def file_changes_count_the_lines_of_each_file_since_the_base(self):
+        self.commit_files(
+            {"tests/kept.py": b"a\nb\nc\n", "tests/gone.py": b"a\nb\n", "tests/old.png": b"\x00\x01"}
+        )
+        sh(["git", "checkout", "-q", "-b", "part"], self.repo)
+        os.remove(os.path.join(self.repo, "tests", "gone.py"))
+        self.commit_files(
+            {
+                "tests/kept.py": b"a\nx\n",
+                "tests/old.png": b"\x00\x02",
+                "tests/new.png": b"\x00\x01",
+                "tests/a\tnew \u00e9.py": b"a\n",
+            }
+        )
+        sh(["git", "checkout", "-q", "main"], self.repo)
+        self.commit_files({"tests/later_on_main.py": b"a\n"})
+        self.assertEqual(
+            sorted(tuple(entry.values()) for entry in run.file_changes(self.repo, "main", "part")),
+            [
+                ("tests/a\tnew \u00e9.py", "new", 1, 0),
+                ("tests/gone.py", "removed", 0, 2),
+                ("tests/kept.py", "changed", 1, 2),
+                ("tests/new.png", "new", 0, 0),
+                ("tests/old.png", "changed", 0, 0),
+            ],
+        )
+
     def referee_writes_come_from_the_net_difference(self):
         self.seed_existing("tests/test_locked.py", "import unittest\n")
         plan = {**core.plan([step("a", ["a.txt"])]), "locked": ["tests/test_locked.py"]}
@@ -1896,7 +1932,8 @@ class Ship(RepoCase):
                     {
                         "check": "tests/t_impl.txt::property",
                         "result": "passes against the finished work",
-                    }
+                    },
+                    {"check": "Test files", "result": "1 new, 1 line"},
                 ],
             },
         )
@@ -1925,7 +1962,8 @@ class Ship(RepoCase):
                 {
                     "check": "tests/t_impl.txt::property",
                     "result": "passes against the finished work",
-                }
+                },
+                {"check": "Test files", "result": "1 new, 1 line"},
             ],
         )
         unchanged = state["msps"][str(index["a"])]["ship"]

@@ -6,6 +6,7 @@ from collections import Counter
 
 import core
 import handoff
+import referee
 import shape
 
 SENTENCE_END = re.compile(r"[.?!](?= |$)")
@@ -54,6 +55,12 @@ UNJUDGED = "Not run: the gate did not judge it"
 CLASSED = "Not run: the caller classed it %s, so no run judged it"
 
 NO_ACCEPTANCE = "Not run: the Step names no acceptance test"
+
+WORST_TEST_CHANGES = tuple(
+    {"path": "tests/probe", "kind": kind, "added": 1, "removed": 1}
+    for kind in ("changed", "new", "removed")
+    for _ in range(2)
+)
 
 GATE_FAILED = {"check": "Acceptance gate", "result": "Not run: the gate could not run"}
 
@@ -293,9 +300,45 @@ def _proven_head_row(proven_head, gated):
     }
 
 
-def _closing(gate_result, gate_error, proven_head):
+def _line_total(entries, key):
+    return sum(entry[key] for entry in entries)
+
+
+def _changed_clause(entries):
+    added, removed = _line_total(entries, "added"), _line_total(entries, "removed")
+    lines = (
+        "%s added" % _counted(added, "line", "lines") if added else "",
+        "%s removed" % (removed if added else _counted(removed, "line", "lines")) if removed else "",
+    )
+    told = " and ".join(part for part in lines if part)
+    return "%d changed%s" % (len(entries), ", " + told if told else "")
+
+
+def _new_clause(entries):
+    added = _line_total(entries, "added")
+    return "%d new%s" % (len(entries), ", " + _counted(added, "line", "lines") if added else "")
+
+
+def _removed_clause(entries):
+    return "%d removed" % len(entries)
+
+
+TEST_FILE_CLAUSES = (("changed", _changed_clause), ("new", _new_clause), ("removed", _removed_clause))
+
+
+def _test_files_rows(file_changes):
+    touched = tuple(entry for entry in file_changes if referee.is_test_file(entry["path"]))
+    grouped = tuple(
+        (clause, tuple(entry for entry in touched if entry["kind"] == kind))
+        for kind, clause in TEST_FILE_CLAUSES
+    )
+    told = "; ".join(clause(entries) for clause, entries in grouped if entries)
+    return [{"check": "Test files", "result": told}] if told else []
+
+
+def _closing(gate_result, gate_error, proven_head, file_changes):
     gated = (gate_result or {}).get("commit") or ""
-    return ([GATE_FAILED] if gate_error else []) + (
+    return _test_files_rows(file_changes) + ([GATE_FAILED] if gate_error else []) + (
         [_proven_head_row(proven_head, gated)]
         if proven_head is not None and proven_head != gated
         else []
@@ -461,10 +504,10 @@ def facts(
     exception=None,
     foreign=(),
     proven_head=None,
+    file_changes=(),
 ):
-    testing = _testing(
-        plan, msp, _outcomes(gate_result), _folded, _closing(gate_result, gate_error, proven_head)
-    )
+    closing = _closing(gate_result, gate_error, proven_head, file_changes)
+    testing = _testing(plan, msp, _outcomes(gate_result), _folded, closing)
     tradeoffs = _tradeoffs(plan, msp, findings, exception, foreign)
     return {
         **_base(header, plan, msp),
@@ -474,7 +517,10 @@ def facts(
 
 
 def probe_facts(header, plan, msp):
-    closing = [GATE_FAILED, _proven_head_row(PROBE_COMMIT, PROBE_COMMIT)]
+    closing = _test_files_rows(WORST_TEST_CHANGES) + [
+        GATE_FAILED,
+        _proven_head_row(PROBE_COMMIT, PROBE_COMMIT),
+    ]
     return {
         **_base(header, plan, msp),
         "testing": _testing(plan, msp, lambda name, entry: {"outcome": "pass"}, _probe_folded, closing),
