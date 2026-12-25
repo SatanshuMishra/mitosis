@@ -4161,9 +4161,16 @@ def _base_runs(plan, msp, settings, target, beside, alone):
     return {position: code for codes in (*found, *last) for position, code in codes.items()}
 
 
+def _reading_the_unjudged(tree, commits, unjudged, wanted):
+    if not unjudged:
+        return frozenset()
+    reached = _checks_reached(tree, commits, tuple(unjudged), tuple(entry for _, entry in wanted))
+    return frozenset(position for position, entry in wanted if entry in reached)
+
+
 def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recorded_gate):
-    outside = unjudged_checks(settings["run_dir"], msp, tree["path"], head)
-    checks = frozenset(_norm(path) for path in settings.get("folded_checks") or ()) | outside
+    unjudged = unjudged_checks(settings["run_dir"], msp)
+    checks = frozenset(_norm(path) for path in settings.get("folded_checks") or ()) | unjudged
     wanted = tuple(
         (position, entry)
         for position, entry in enumerate(result["properties"])
@@ -4171,6 +4178,7 @@ def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recor
     )
     if result["referee"] or not wanted:
         return result
+    outside = _reading_the_unjudged(tree["path"], (settings["base_commit"], head), unjudged, wanted)
     recorded = _recorded_base_runs(recorded_gate)
     known = {
         position: recorded[_verdict_key(entry)]
@@ -4184,8 +4192,8 @@ def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recor
             msp,
             settings,
             _base_with_checks(plan, msp, tree, settings, head, replayed, checks),
-            tuple(pair for pair in unrun if _norm(pair[1]["file"]) not in outside),
-            tuple(pair for pair in unrun if _norm(pair[1]["file"]) in outside),
+            tuple(pair for pair in unrun if pair[0] not in outside),
+            tuple(pair for pair in unrun if pair[0] in outside),
         )
         if unrun
         else {}
@@ -4195,9 +4203,7 @@ def _judged_on_the_base(plan, msp, tree, settings, head, replayed, result, recor
         entry["step"] for position, entry in wanted if codes[position] == ACCEPTANCE_FAILURE_EXIT
     )
     judged = tuple(
-        _base_run_verdict(
-            {**entry, "reverted": codes[position]}, _norm(entry["file"]) in outside, failing_steps
-        )
+        _base_run_verdict({**entry, "reverted": codes[position]}, position in outside, failing_steps)
         if position in codes
         else entry
         for position, entry in enumerate(result["properties"])
@@ -6434,9 +6440,7 @@ def read_relock_journal(run_dir, msp):
     return tuple(held["relocked"])
 
 
-UNJUDGED_KEYS = ("commit", "unjudged")
-
-NO_UNJUDGED_RECORD = {"commit": None, "unjudged": []}
+UNJUDGED_KEYS = ("unjudged",)
 
 
 def unjudged_record(run_dir, msp):
@@ -6444,36 +6448,30 @@ def unjudged_record(run_dir, msp):
 
 
 def _unjudged_fault(held):
-    if not isinstance(held, dict) or tuple(held) != UNJUDGED_KEYS or not _commit_name(held["commit"]):
+    if not isinstance(held, dict) or tuple(held) != UNJUDGED_KEYS:
         return True
     paths = held["unjudged"]
     return not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths)
 
 
-def read_unjudged_record(run_dir, msp):
+def unjudged_checks(run_dir, msp):
     path = unjudged_record(run_dir, msp)
     if not os.path.lexists(path):
-        return NO_UNJUDGED_RECORD
+        return frozenset()
     try:
         held = read_json(path)
     except (OSError, ValueError) as error:
         raise ResumeError("%s is not the record of unjudged checks mitosis wrote: %s" % (path, error))
     if _unjudged_fault(held):
         raise ResumeError("%s is not the record of unjudged checks mitosis wrote" % path)
-    return held
+    return frozenset(held["unjudged"])
 
 
-def unjudged_checks(run_dir, msp, tree, head):
-    held = read_unjudged_record(run_dir, msp)
-    live = held["commit"] is not None and _reaches(tree, held["commit"], head)
-    return frozenset(held["unjudged"]) if live else frozenset()
-
-
-def _record_unjudged(run_dir, msp, tree, head, settled, unjudged):
-    earlier = unjudged_checks(run_dir, msp, tree, head)
-    left = sorted((earlier - frozenset(settled)) | frozenset(unjudged))
-    if left or earlier:
-        write_json(unjudged_record(run_dir, msp), {"commit": head, "unjudged": left})
+def _record_unjudged(run_dir, msp, unjudged, settled=()):
+    earlier = unjudged_checks(run_dir, msp)
+    left = (earlier - frozenset(settled)) | frozenset(unjudged)
+    if left != earlier:
+        write_json(unjudged_record(run_dir, msp), {"unjudged": sorted(left)})
 
 
 def relocks_held(plan, run_dir, msp):
@@ -6578,11 +6576,58 @@ def _landed_steps(plan, state, msp):
     )
 
 
-def _landed_files(plan, state, msp):
+def _files_of(plan, names):
     steps = _steps_by_name(plan)
-    return frozenset(
-        _norm(path) for name in _landed_steps(plan, state, msp) for path in steps[name].get("files") or ()
+    return frozenset(_norm(path) for name in names for path in steps[name].get("files") or ())
+
+
+def _unbuilt_checks(plan, state, msp, authored):
+    landed = _landed_steps(plan, state, msp)
+    if not landed:
+        return tuple(authored)
+    pending = tuple(name for name in plan["msps"][msp]["steps"] if name not in landed)
+    unbuilt = _files_of(plan, pending) - _files_of(plan, landed)
+    return tuple(path for path in authored if path in unbuilt)
+
+
+def _landed_head(plan, state, msp, tree, head):
+    lanes = {int(index): record for index, record in (state.get("lanes") or {}).items()}
+    built = _msp_head(tree["path"], plan, msp, lanes)
+    return built if built is not None and _reaches(tree["path"], built, head) else None
+
+
+def _changed_unbuilt(plan, state, msp, tree, head, base, authored, unbuilt, earlier):
+    if not unbuilt and not earlier:
+        return (), ()
+    current = _committed_entries(tree["path"], head)
+    producers = tuple(
+        _landed_head(plan, state, holder, tree, head) for holder in core.msp_merges(plan).get(msp, ())
     )
+    inherited = tuple(
+        _committed_entries(tree["path"], commit) for commit in (base, *producers) if commit is not None
+    )
+    landed = _landed_head(plan, state, msp, tree, head)
+    built = inherited if landed is None else (*inherited, _committed_entries(tree["path"], landed))
+    listed = (
+        _files_of(plan, tuple(item["name"] for item in plan.get("items") or ()))
+        | frozenset(authored)
+        | frozenset(_norm(path) for path in plan.get("locked") or ())
+    )
+
+    def held_in(commits, path):
+        return any(current.get(path) == found.get(path) for found in commits)
+
+    undeclared = tuple(
+        path
+        for path in sorted(frozenset(current).union(*inherited))
+        if unbuilt
+        and path not in listed
+        and referee.in_test_location(path)
+        and not held_in(built, path)
+    )
+    changed = (*(path for path in unbuilt if not held_in(inherited, path)), *undeclared)
+    settled = tuple(path for path in sorted(earlier | frozenset(unbuilt)) if held_in(inherited, path))
+    return changed, settled
 
 
 def _unbuilt_classes(plan, state, msp, locked):
@@ -6795,19 +6840,20 @@ def _relocked(plan, state, settings, label, repairable, authored):
         for path, commit in referee_holders(plan, state, msp, state["base_commit"]).items()
     }
     authored_checks = _folded_checks(authored, holders)
-    landed = _landed_files(plan, state, msp)
-    folded = tuple(path for path in authored_checks if path in landed)
-    unbuilt = tuple(path for path in authored_checks if path not in landed)
+    unbuilt = _unbuilt_checks(plan, state, msp, authored_checks)
+    folded = tuple(path for path in authored_checks if path not in unbuilt)
     locked = tuple(holders) + folded
     built = _built_commit(plan, state, msp, tree, head) if folded else None
     own = _live_relocks(tree["path"], head, read_relock_journal(run_dir, msp))
     live = _live_relocks(tree["path"], head, relocks_held(plan, run_dir, msp))
     listed = {
         commit: _committed_entries(tree["path"], commit)
-        for commit in frozenset((head, base, *live, *holders.values(), *((built,) if built else ())))
+        for commit in frozenset((head, *live, *holders.values(), *((built,) if built else ())))
     }
     current = listed[head]
-    unjudged = tuple(path for path in unbuilt if current.get(path) != listed[base].get(path))
+    unjudged, settled = _changed_unbuilt(
+        plan, state, msp, tree, head, base, authored_checks, unbuilt, unjudged_checks(run_dir, msp)
+    )
     proved = {
         path: (listed[holders.get(path, built)].get(path),)
         + tuple(listed[commit].get(path) for commit in live)
@@ -6815,7 +6861,7 @@ def _relocked(plan, state, settings, label, repairable, authored):
     }
     changed = tuple(path for path in locked if current.get(path) not in proved[path])
     if not changed:
-        _record_unjudged(run_dir, msp, tree["path"], head, unbuilt, unjudged)
+        _record_unjudged(run_dir, msp, unjudged, settled)
         return Relocked((), None, unjudged)
     settings = {
         **settings,
@@ -6850,13 +6896,14 @@ def _relocked(plan, state, settings, label, repairable, authored):
         )
     )
     if refusal is not None:
+        _record_unjudged(run_dir, msp, unjudged)
         return Relocked((), refusal, unjudged)
     record = locked_record(
         settings["repo"], tree["branch"], head, [path for path in locked if path in current]
     )
     write_state(run_dir, _msp_record(_state_as_held_now(run_dir, state), msp, referee=record))
     write_json(relock_journal(run_dir, msp), {"relocked": [*own, head]})
-    _record_unjudged(run_dir, msp, tree["path"], head, (*unbuilt, *changed), unjudged)
+    _record_unjudged(run_dir, msp, unjudged, (*settled, *changed))
     return Relocked(changed, None, unjudged)
 
 

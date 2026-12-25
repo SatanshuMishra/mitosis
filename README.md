@@ -581,8 +581,12 @@ which is absent when there is none:
 
 The charter's and the lock stage's checks are judged as always, and so are the
 folded checks of the Lanes that did land. The commits stay on the branch, and
-`--resume` builds on them. The run directory keeps the unjudged paths, and the
-gate of the later build refuses each such check that passes on the base. A
+`--resume` builds on them. The list also names a changed file in a test folder
+that no Step lists, such as a helper, because a check may read it. The run
+directory keeps the unjudged paths, on a refusal too and after the branch is
+reset, until a later relock proves the file or finds it as the base holds it.
+The gate of the later build refuses each unjudged check that passes on the
+base, and each check that may read an unjudged file. A
 branch that no longer holds a commit a Lane landed is still exit 2.
 
 A relock that holds is recorded as the MSP's lock record at that head, and
@@ -658,7 +662,8 @@ on the MSP's base, with the check files of the finished work laid over it. Exit
 is a pass without the work: the check is `inert`, gets the one repair and then
 holds its MSP, unless another folded check of its Step exits 1 on the base,
 which makes it a guard that ships as a pass. Any other exit shows nothing, and
-the reason says so. A check a relock left unjudged is never a guard, and is
+the reason says so. A check a relock left unjudged, or one that may read an unjudged file, is
+never a guard, and is
 `inconclusive` when it cannot run on the base. The gate reads only the exit
 code, so an acceptance command that exits 1 for an import the base lacks
 makes a check that asserts nothing look like one that failed.

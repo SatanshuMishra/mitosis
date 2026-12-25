@@ -106,7 +106,7 @@ The proof a built run makes, on a caller's `--relock`, for a locked check a fix 
 _Avoid_: unlock, second lock stage
 
 **Unjudged check**:
-A folded check changed on an MSP's branch while no Lane that writes it had landed, so a relock had no built content to compare. The relock names it and keeps its path in the run dir, and the gate of the later build refuses it when it passes on the MSP's base.
+A folded check changed on an MSP's branch while no Lane that writes it had landed, so a relock had no built content to compare. The relock names it and keeps its path in the run dir until a later relock settles it, and the gate of the later build refuses it when it passes on the MSP's base. A changed test file no Step lists is kept beside it, and a check that may read one is treated the same.
 _Avoid_: skipped check, unproven check
 
 **Relock journal**:
