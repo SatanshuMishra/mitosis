@@ -4217,15 +4217,35 @@ def _read_tail(path):
         return handle.read()[-MAX_OUTPUT:].replace(NUL, "")
 
 
-def _failing_by_lane(plan, gate_result):
+StepRepair = collections.namedtuple("StepRepair", ("lane", "steps", "session", "failing"))
+
+REPAIR_STEP = "\n\nThis is about the Step `%s`, whose files are %s."
+
+
+def _failing_repairs(plan, lanes, gate_result):
     owners = {step: lane for lane, entry in enumerate(plan["lanes"]) for step in entry["steps"]}
-    every = tuple((gate_result or {}).get("properties") or ())
-    grouped = {}
-    for position, entry in enumerate(every):
-        lane = owners.get(entry.get("step"))
-        if lane is not None and needs_repair(entry):
-            grouped = {**grouped, lane: grouped.get(lane, ()) + ((position, entry),)}
-    return grouped
+    failing = tuple(
+        (position, entry)
+        for position, entry in enumerate((gate_result or {}).get("properties") or ())
+        if needs_repair(entry) and entry.get("step") in owners
+    )
+    blamed = frozenset(entry["step"] for _, entry in failing)
+    repairs = ()
+    for lane in sorted({owners[name] for name in blamed}):
+        rows = [row for row in step_rows(plan, lane, lanes.get(str(lane))) if row["name"] in blamed]
+        for session in dict.fromkeys(row["session_id"] for row in rows):
+            steps = tuple(row["name"] for row in rows if row["session_id"] == session)
+            asked = tuple((position, entry) for position, entry in failing if entry["step"] in steps)
+            repairs = repairs + (StepRepair(lane, steps, session, asked),)
+    return repairs
+
+
+def _about_the_steps(plan, repair):
+    if not _several_steps(plan, repair.lane):
+        return ""
+    return "".join(
+        REPAIR_STEP % (name, _files_and_tests(plan, name)[0]) for name in repair.steps
+    )
 
 
 def _left_out_root(tree_path, path):
@@ -4277,14 +4297,25 @@ def _repair_clone(tree, folders, settings):
     return {"clone": folders["clone"], "start": start, **_seed_fields(seeding)}, confinement
 
 
-def _repair_call(plan, lane, tree, settings, values, argv, session, stem):
-    worker = settings["worker"]
+def _repair_call(plan, repair, tree, settings, values, argv, session, stem):
+    worker, lane = settings["worker"], repair.lane
     folders = isolation.lane_folders(settings["run_dir"], lane)
     started = now()
     try:
         cut, confinement = _repair_clone(tree, folders, settings)
     except (GitError, OSError) as error:
         return lane_record(lane, tree["msp"], "failed", reason="mitosis could not repair the Lane: %s" % error)
+    notify(
+        settings.get("observer"),
+        "step-dispatched",
+        {
+            "lane": lane,
+            "msp": tree["msp"],
+            "step": repair.steps[-1],
+            "tier": plan["lanes"][lane].get("tier"),
+            "session_id": session,
+        },
+    )
     called = worker_call(
         argv,
         {"template": settings["reask_command"], "values": reask_values(values)},
@@ -4296,45 +4327,58 @@ def _repair_call(plan, lane, tree, settings, values, argv, session, stem):
     return {**_verdict(lane, tree, started, [], called, session, worker["max_output"]), **cut}
 
 
-def _repair_values(plan, lane, tree, settings, session):
+def _repair_values(plan, repair, tree, settings, session):
     worker, run_dir = settings["worker"], settings["run_dir"]
-    clone = isolation.lane_folders(run_dir, lane)["clone"]
+    clone = isolation.lane_folders(run_dir, repair.lane)["clone"]
     return _worker_values(
-        plan, lane, {**tree, "path": clone}, worker["models"], run_dir, session, worker["template"]
+        plan,
+        repair.lane,
+        {**tree, "path": clone},
+        worker["models"],
+        run_dir,
+        session,
+        worker["template"],
+        repair.steps,
     )
 
 
-def _continued_repair(plan, lane, tree, settings, note, session, stem):
-    values = _repair_values(plan, lane, tree, settings, session)
+def _continued_repair(plan, repair, tree, settings, note, stem):
+    values = _repair_values(plan, repair, tree, settings, repair.session)
     argv = build_argv(
         settings["reask_command"], {**reask_values(values), "prompt": CONTINUED_REPAIR + note}
     )
-    return _repair_call(plan, lane, tree, settings, values, argv, session, stem)
+    return _repair_call(plan, repair, tree, settings, values, argv, repair.session, stem)
 
 
-def _new_repair(plan, lane, tree, settings, note, stem):
+def _new_repair(plan, repair, tree, settings, note, stem):
     session = core.new_session_id()
-    values = _repair_values(plan, lane, tree, settings, session)
+    values = _repair_values(plan, repair, tree, settings, session)
     argv = build_argv(settings["worker"]["command"], _with_note(values, note))
     return _repair_call(
-        plan, lane, tree, settings, values, argv, core.carried_session(argv, session), stem
+        plan, repair, tree, settings, values, argv, core.carried_session(argv, session), stem
     )
 
 
-def _repair_reply(plan, lane, tree, settings, note, built):
-    stem = "%d.%s" % (lane, REPAIR_STEM)
-    if not settings.get("reask_command") or not _answered_ok(built):
-        return _new_repair(plan, lane, tree, settings, note, stem)
-    continued = _continued_repair(plan, lane, tree, settings, note, built["session_id"], stem)
+def _repair_reply(plan, repair, tree, settings, note):
+    position = plan["lanes"][repair.lane]["steps"].index(repair.steps[0])
+    stem = "%s.%s" % (_step_stem(repair.lane, position), REPAIR_STEM)
+    if not settings.get("reask_command") or not repair.session:
+        return _new_repair(plan, repair, tree, settings, note, stem)
+    continued = _continued_repair(plan, repair, tree, settings, note, stem)
     if continued["state"] != "failed":
         return continued
-    return _new_repair(plan, lane, tree, settings, note, _attempt_stem(stem, True))
+    return _new_repair(plan, repair, tree, settings, note, _attempt_stem(stem, True))
 
 
-def _repaired_lane(plan, lane, tree, settings, note, built):
-    judged = _repair_reply(plan, lane, tree, settings, note, built)
-    if judged["state"] != "ok":
-        return judged
+def _repaired_lane(plan, repair, tree, settings, note):
+    lane = repair.lane
+    replied = _repair_reply(plan, repair, tree, settings, _about_the_steps(plan, repair) + note)
+    if replied["state"] != "ok":
+        return replied
+    judged = {
+        **replied,
+        "steps": [step_row(name, LANE_HELD, None, replied["session_id"]) for name in repair.steps],
+    }
     landed = _landed(plan, lane, tree, judged, settings["run_dir"], settings["worker"]["header"])
     if landed["state"] == "ok":
         isolation.discard_landed_folders(isolation.lane_folders(settings["run_dir"], lane))
@@ -4381,10 +4425,15 @@ def _with_repair(plan, msp, tree, lanes, lane, repaired):
     }
     foreign = _foreign_writes(plan, msp, tree, {int(key): record for key, record in freed.items()})
     earlier = freed[str(lane)]
+    mended = _held_names(repaired)
     return {
         **freed,
         str(lane): {
             **_keeping_outside_writes(earlier, repaired),
+            "steps": [
+                {**row, "session_id": repaired["session_id"]} if row["name"] in mended else row
+                for row in step_rows(plan, lane, earlier)
+            ],
             "foreign_writes": _carried_foreign(
                 earlier.get("foreign_writes") or (),
                 [{**entry, "suspects": [lane]} for entry in foreign],
@@ -4411,9 +4460,10 @@ def _repair_result(state, lanes, outcomes):
 def _repair_lanes(plan, msp, tree, state, settings, gated):
     lanes = state["lanes"]
     outcomes = ()
-    for lane, failing in sorted(_failing_by_lane(plan, gated["gate"]).items()):
-        note = _repair_note(settings, msp, failing, _left_out_note(tree, lanes.get(str(lane))))
-        record = _repaired_lane(plan, lane, tree, settings, note, lanes.get(str(lane)) or {})
+    for repair in _failing_repairs(plan, lanes, gated["gate"]):
+        lane = repair.lane
+        note = _repair_note(settings, msp, repair.failing, _left_out_note(tree, lanes.get(str(lane))))
+        record = _repaired_lane(plan, repair, tree, settings, note)
         outcomes = outcomes + ((lane, record),)
         if record["state"] == "ok":
             lanes = _with_repair(plan, msp, tree, lanes, lane, record)
@@ -4469,7 +4519,9 @@ def _reach_note(plan, msp, reached):
 def _repair_reached(plan, msp, tree, state, settings, reached, lane):
     lanes = state["lanes"]
     note = _reach_note(plan, msp, reached)
-    record = _repaired_lane(plan, lane, tree, settings, note, lanes[str(lane)])
+    last = step_rows(plan, lane, lanes[str(lane)])[-1]
+    repair = StepRepair(lane, (last["name"],), last["session_id"], ())
+    record = _repaired_lane(plan, repair, tree, settings, note)
     repaired = _with_repair(plan, msp, tree, lanes, lane, record) if record["state"] == "ok" else lanes
     return _repair_result(state, repaired, ((lane, record),))
 
